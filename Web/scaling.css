@@ -1,0 +1,29 @@
+.scale-include[hidden],.scale-controls[hidden],.scale-lock[hidden],.scale-readout[hidden] { display: none; }
+.scale-controls input { width: 4.4em; text-align: right; }
+.scale-controls select { max-width: 5.25em; }
+.scale-include { display: inline-flex; align-items: center; gap: 4px; color: var(--muted-text); white-space: nowrap; }
+.scale-include input { accent-color: var(--selection-accent); margin: 0; }
+.scale-lock svg { width: 1.05em; height: 1.05em; stroke: currentColor; stroke-width: 2; fill: none; stroke-linecap: round; }
+.scale-lock[aria-pressed=false] svg { opacity: .65; }
+.scale-bounds { outline: 1px dashed var(--selection-accent); }
+.scale-bounds .resize-handle::before { width: 8px; height: 8px; }
+.scale-readout {
+  position: absolute; padding: 3px 9px; pointer-events: none;
+  font: 600 var(--ui-caption-size) var(--ui-font); font-variant-numeric: tabular-nums;
+  z-index: 10; color: var(--selected-text); background: var(--selected-background);
+  border: 1px solid var(--selection-accent); border-radius: 5px;
+}
+.frame-content { transform-origin: 0 0; }
+.canvas-object[data-binding]::after { font-size: calc(12px * var(--object-scale, 1)); }
+.text-object, .text-editor {
+  padding: calc(7px * var(--object-scale, 1)) calc(8px * var(--object-scale, 1));
+}
+.line-label, .line-label-editor {
+  max-width: 20em;
+  padding: calc(2px * var(--object-scale, 1)) calc(6px * var(--object-scale, 1));
+  border-radius: calc(3px * var(--object-scale, 1));
+}
+.connector-line, .connector-arrow { stroke-width: max(var(--line-width, 2.2px),calc(.9px / var(--canvas-zoom))); }
+.connector-hit { stroke-width: max(calc(10px / var(--canvas-zoom)),calc(6px * var(--object-scale, 1))); }
+.connector-selection { stroke-width: max(calc(5px / var(--canvas-zoom)),calc(5px * var(--object-scale, 1))); }
+

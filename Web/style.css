@@ -1,0 +1,171 @@
+:root {
+  color-scheme: light;
+  --ui-font: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --ui-font-size: 14px;
+  --ui-caption-size: calc(var(--ui-font-size) - 2px);
+  --ui-small-size: calc(var(--ui-font-size) - 1px);
+  --ui-heading-size: calc(var(--ui-font-size) + 2px);
+  --body-background: #F8FAFC;
+  --topbar-background: #F8FAFC;
+  --toolbar-background: #FCFEFF;
+  --layers-background: #FAFCFC;
+  --floating-background: #FFFFFF;
+  --dialog-background: #FFFFFF;
+  --popup-background: #FFFFFF;
+  --overlay-color: #183B34;
+  --shadow-color: #143B32;
+  --canvas-background: #F5F8F4;
+  --canvas-grid-line: #E2EAE6;
+  --canvas-grid: #C7D5CF;
+  --canvas-grid-line-width: 1px;
+  --canvas-grid-gap: 20px;
+  --canvas-dot-diameter: 3px;
+  --canvas-dot-gap: 20px;
+  --canvas-chrome-background: #FFFFFF;
+  --preview-background: #FAFCFC;
+  --preview-text: #253739;
+  --preview-detail-background: #EAF1EE;
+  --border-color: #D9E1E8;
+  --divider-color: #E1E9E7;
+  --body-text: #20262E;
+  --muted-text: #4D5E62;
+  --icon-color: #4C6660;
+  --input-background: #FFFFFF;
+  --input-text: #20262E;
+  --button-background: #FFFFFF;
+  --button-text: #233530;
+  --button-border: #D9E4DF;
+  --primary-background: #155B51;
+  --primary-text: #FFFFFF;
+  --hover-background: #E7F1EE;
+  --hover-text: #184E43;
+  --pressed-background: #CBE4DA;
+  --pressed-text: #143F36;
+  --selected-background: #DCEFE8;
+  --selected-text: #154E41;
+  --selection-accent: #3D8375;
+  --focus-color: #237364;
+  --success-text: #1E6A54;
+  --error-text: #9B3929;
+  --error-hover-background: #F9EBE8;
+  --connector-guide: #2F8878;
+  --connector-highlight: #5DA58A;
+  --flash-glow: #59CACE;
+  --flash-core: #F9FFAF;
+  /* Panel code also uses these tokens. */
+  --surface: var(--popup-background);
+  --border: var(--border-color);
+  --muted: var(--muted-text);
+  --accent: var(--primary-background);
+  --accent-bg: var(--hover-background);
+  --focus: var(--focus-color);
+  font-family: var(--ui-font);
+  font-size: var(--ui-font-size);
+  line-height: 1.45;
+  color: var(--body-text);
+  background: var(--body-background);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+button { font: inherit; color: var(--button-text); background: var(--button-background); border: 1px solid var(--button-border); border-radius: 7px; cursor: pointer; }
+button:hover { color: var(--hover-text); background: var(--hover-background); }
+button:active { color: var(--pressed-text); background: var(--pressed-background); }
+button:focus-visible, .canvas:focus-visible { outline: 2px solid var(--focus-color); outline-offset: -2px; }
+button:disabled { cursor: wait; opacity: .55; }
+
+.topbar {
+  --file-control-height: calc(var(--ui-font-size) + 14px);
+  height: var(--topbar-height, auto);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--topbar-background);
+  z-index: 2;
+}
+.topbar-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.topbar-content { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4px 12px; padding: 3px 12px; }
+.topbar-resize { position: relative; flex: none; height: 8px; border-bottom: 1px solid var(--border-color); cursor: ns-resize; touch-action: none; user-select: none; }
+.topbar-resize::after { content: ''; position: absolute; bottom: 2px; left: 50%; width: 30px; height: 2px; transform: translateX(-50%); border-radius: 2px; background: var(--border-color); pointer-events: none; }
+.topbar-resize:is(:hover, :focus-visible, [data-dragging])::after { background: var(--focus-color); }
+.topbar-resize:focus-visible { outline: 2px solid var(--focus-color); outline-offset: -2px; }
+.app-identity, .app-mark, #document-name, #document-state, #rename-note-input, .document-actions button { height: var(--file-control-height); }
+.app-identity { display: flex; align-items: center; gap: 7px; flex: none; font-size: 1em; }
+.app-mark { width: var(--file-control-height); border-radius: 7px; background: var(--primary-background); position: relative; }
+.app-mark::before, .app-mark::after { content: ''; position: absolute; width: 23%; height: 23%; border-radius: 1px; background: var(--primary-text); }
+.app-mark::before { left: 20%; top: 24%; }
+.app-mark::after { right: 20%; bottom: 24%; }
+.document-heading { min-width: min(10rem, 100%); display: flex; align-items: flex-start; gap: 8px; flex: 1; padding-left: 12px; border-left: 1px solid var(--divider-color); font-size: var(--ui-small-size); }
+#document-name, #document-state { line-height: var(--file-control-height); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#document-name[hidden] { display: none; }
+#document-name { flex: none; max-width: 47%; cursor: text; }
+#document-name:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
+#rename-note-input { flex: 0 1 18rem; min-width: 5ch; max-width: 65%; font: inherit; color: var(--input-text); background: var(--input-background); border: 1px solid var(--focus-color); border-radius: 5px; padding: 0 6px; }
+#document-state { color: var(--muted-text); font-size: var(--ui-caption-size); }
+#document-state[data-error="true"] { color: var(--error-text); }
+.document-actions { display: flex; flex-wrap: wrap; gap: 4px 6px; flex: none; max-width: 100%; }
+.document-actions button { display: inline-flex; align-items: center; padding: 0 10px; font-size: var(--ui-small-size); white-space: nowrap; }
+button.primary { background: var(--primary-background); color: var(--primary-text); border-color: var(--primary-background); }
+button.primary:hover { background: var(--hover-background); color: var(--hover-text); }
+button.primary:active { color: var(--pressed-text); background: var(--pressed-background); }
+
+.workspace { flex: 1; min-height: 0; display: flex; position: relative; }
+.layers { flex: 0 0 205px; background: var(--layers-background); border-right: 1px solid var(--border-color); padding: 16px 11px; z-index: 1; }
+.layers-heading { display: flex; align-items: baseline; gap: 10px; justify-content: space-between; padding: 0 9px 12px; }
+.layers h2 { font-size: var(--ui-small-size); white-space: nowrap; margin: 0; }
+#page-name { font-size: var(--ui-caption-size); color: var(--muted-text); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.layer-list { display: grid; gap: 3px; }
+.layer-row { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 6px 8px; font-size: var(--ui-small-size); white-space: nowrap; overflow: hidden; }
+.layer-row[aria-current="true"] { background: var(--selected-background); color: var(--selected-text); font-weight: 600; }
+.layer-row[aria-current="true"]:active { background: var(--pressed-background); color: var(--pressed-text); }
+.layer-icon { width: 12px; height: 9px; color: var(--icon-color); border: 1px solid currentColor; border-radius: 2px; flex: none; box-shadow: 0 3px 0 -1px var(--layers-background), 0 4px 0 -1px currentColor; }
+
+#show-note-folder { display: inline-flex; align-items: center; justify-content: center; }
+.canvas {
+  --canvas-zoom: 1;
+  --canvas-origin-x: 0px;
+  --canvas-origin-y: 0px;
+  --grid-tile: calc(var(--canvas-grid-gap) * var(--canvas-zoom) * var(--grid-factor, 1));
+  --dot-tile: calc(var(--canvas-dot-gap) * var(--canvas-zoom) * var(--dot-factor, 1));
+  --grid-half-width: calc(var(--canvas-grid-line-width) / 2);
+  --dot-radius: calc(var(--canvas-dot-diameter) / 2);
+  --dot-layer: radial-gradient(circle, var(--canvas-grid) max(0px, calc(var(--dot-radius) - .2px)), transparent calc(var(--dot-radius) + .2px));
+  --vertical-grid-layer: linear-gradient(to right, var(--canvas-grid-line) var(--canvas-grid-line-width), transparent var(--canvas-grid-line-width));
+  --horizontal-grid-layer: linear-gradient(to bottom, var(--canvas-grid-line) var(--canvas-grid-line-width), transparent var(--canvas-grid-line-width));
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  /* Tab can focus far-away controls. Only the canvas transform may pan the
+     world. Unlike hidden, clip prevents focus-driven browser scrolling. */
+  overflow: clip;
+  background-color: var(--canvas-background);
+  background-image: var(--dot-layer), var(--vertical-grid-layer), var(--horizontal-grid-layer);
+  background-size: var(--dot-tile) var(--dot-tile), var(--grid-tile) var(--grid-tile), var(--grid-tile) var(--grid-tile);
+  background-position:
+    calc(var(--canvas-origin-x) - var(--dot-tile) / 2) calc(var(--canvas-origin-y) - var(--dot-tile) / 2),
+    calc(var(--canvas-origin-x) - var(--grid-half-width)) var(--canvas-origin-y),
+    var(--canvas-origin-x) calc(var(--canvas-origin-y) - var(--grid-half-width));
+  user-select: none;
+}
+:root[data-canvas-background-mode="grid"] .canvas { --dot-layer: none; }
+:root[data-canvas-background-mode="dots"] .canvas { --vertical-grid-layer: none; --horizontal-grid-layer: none; }
+.canvas.pan-ready { cursor: grab; }
+.canvas.panning { cursor: grabbing; }
+.world { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
+.canvas-object { position: absolute; margin: 0; pointer-events: auto; }
+.text-object { border: 1px solid transparent; border-radius: 5px; padding: 7px 8px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; font-size: 16px; cursor: text; }
+.text-object:hover { border-color: var(--selection-accent); }
+.text-editor { min-width: 48px; min-height: 42px; padding: 7px 8px; resize: none; appearance: none; outline: 1px solid var(--focus-color); border: 1px solid transparent; border-radius: 5px; background: var(--input-background); font: 16px/1.55 var(--ui-font); overflow: auto; }
+.canvas-tip { position: absolute; top: 23px; left: 23px; background: var(--canvas-chrome-background); color: var(--muted-text); border: 1px solid var(--border-color); border-radius: 7px; padding: 8px 11px; font-size: var(--ui-caption-size); pointer-events: none; }
+.canvas-footer { position: absolute; right: 18px; bottom: 17px; display: flex; align-items: center; gap: 4px; padding: 4px 5px 4px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--canvas-chrome-background); color: var(--muted-text); font-size: var(--ui-caption-size); box-shadow: 0 3px 10px color-mix(in srgb, var(--shadow-color) 8%, transparent); }
+.canvas-footer-divider { width: 1px; height: 15px; background: var(--divider-color); margin: 0 3px; }
+.canvas-footer button { padding: 2px 6px; min-height: 25px; }
+#zoom-default { min-width: 48px; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 620px) {
+  .topbar-content { padding-inline: 9px; column-gap: 9px; }
+  .document-heading { padding-left: 8px; }
+  .document-actions { column-gap: 3px; }
+  .document-actions button { padding-inline: 7px; }
+  .layers { flex-basis: 125px; }
+}

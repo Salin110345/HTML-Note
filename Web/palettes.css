@@ -1,0 +1,193 @@
+.note-palettes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  color: var(--body-text);
+  font-size: var(--ui-small-size);
+  user-select: none;
+  --np-gap: clamp(2px, .4vw, 5px);
+}
+.note-palettes .np-pools, .note-palettes .np-history, .note-palettes .np-deck, .note-palettes .np-bar { min-width: 0; }
+.note-palettes .np-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--ui-caption-size);
+  color: var(--muted-text);
+  margin-bottom: 4px;
+}
+.note-palettes .np-legacy {
+  padding: 0 3px;
+  background: none;
+  border: 0;
+  color: var(--focus-color);
+}
+.note-palettes .np-legacy:hover { text-decoration: underline; }
+.note-palettes .np-history-tab {
+  font-size: var(--ui-caption-size);
+  padding: 4px .4em;
+  white-space: nowrap;
+  flex: auto;
+  border-radius: 5px;
+}
+.note-palettes .np-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: var(--np-gap);
+  margin-top: 5px;
+}
+.note-palettes .np-empty {
+  grid-area: 1 / 1 / 2 / -1;
+  align-self: center;
+  color: var(--muted-text);
+  font-size: var(--ui-caption-size);
+}
+/* Changing history tabs should not displace the cards or the control under the cursor. */
+.note-palettes .np-recent:has(.np-empty)::before {
+  content: "";
+  grid-area: 1 / 1 / 2 / 2;
+  aspect-ratio: 1;
+  width: 100%;
+}
+.note-palettes .np-grid .np-swatch {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb,var(--body-text) 18%,transparent);
+  border-radius: 4px;
+  background: linear-gradient(var(--recent-paint),var(--recent-paint)),
+    conic-gradient(#fff 25%,#ddd 0 50%,#fff 0 75%,#ddd 0) 0 0 / 10px 10px;
+}
+.note-palettes .np-grid .np-swatch[data-color=""] {
+  background: transparent;
+  border-color: color-mix(in srgb,var(--body-text) 30%,transparent);
+  border-style: dashed;
+}
+.note-palettes .np-grid .np-swatch[data-color=""]:hover:enabled::after {
+  content: '＋';
+  font: inherit;
+  line-height: 1;
+}
+.note-palettes .np-slot { touch-action: none; }
+.note-palettes .np-slot:disabled { cursor: default; }
+.note-palettes .np-swatch.np-current { box-shadow: inset 0 0 0 2px white, inset 0 0 0 3px #222; }
+.note-palettes .np-swatch:is(:focus-visible,:hover):enabled,
+.note-palettes .np-over { outline: 2px solid var(--focus-color); outline-offset: 0; }
+.note-palettes .np-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  border-top: 1px solid var(--divider-color);
+  padding-top: 8px;
+}
+.note-palettes .np-tabs, .note-palettes .np-history-tabs {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.note-palettes .np-tab, .note-palettes .np-add {
+  height: 2.1em;
+  padding: 0 .62em;
+  flex: none;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  max-width: min(12em,100%);
+  border-radius: 6px;
+}
+.note-palettes .np-add { width: 2.1em; padding: 0; font-weight: 600; }
+.note-palettes [role="tab"][aria-selected="true"] {
+  background: var(--selected-background);
+  border-color: var(--selection-accent);
+  color: var(--selected-text);
+}
+.note-palettes .np-note, .note-palettes .np-problem {
+  margin-top: 5px;
+  color: var(--muted-text);
+  font-size: var(--ui-caption-size);
+  overflow-wrap: anywhere;
+}
+.note-palettes .np-note.np-error, .note-palettes .np-problem { color: var(--error-text); }
+.note-palettes .np-menu {
+  position: fixed;
+  z-index: 20;
+  inset: auto;
+  margin: 0;
+  min-width: min(9em, 90vw);
+  max-width: min(22em, 90vw);
+  max-height: min(22em, 90vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 5px;
+  border: 1px solid var(--border-color);
+  color: var(--body-text);
+  background: var(--popup-background);
+  border-radius: 8px;
+  box-shadow: 0 5px 19px color-mix(in srgb, var(--shadow-color) 20%, transparent);
+}
+.note-palettes .np-menu button, .note-palettes .np-question {
+  display: block;
+  width: 100%;
+  padding: 5px 9px;
+  text-align: left;
+  border: 0;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.note-palettes .np-menu button:not(:hover) { background: transparent; }
+.note-palettes .np-menu .np-legacy-color::before {
+  content: '';
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: .5em;
+  vertical-align: -.17em;
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  background: linear-gradient(var(--recent-paint),var(--recent-paint)),
+    conic-gradient(#fff 25%,#ddd 0 50%,#fff 0 75%,#ddd 0) 0 0 / 10px 10px;
+}
+.note-palettes .np-menu button.np-danger { color: var(--error-text); }
+.note-palettes .np-menu button.np-danger:hover { background: var(--error-hover-background); }
+.note-palettes .np-menu .np-name {
+  font: inherit;
+  color: var(--input-text);
+  background: var(--input-background);
+  border: 1px solid var(--border-color);
+  width: min(18em,75vw);
+  border-radius: 4px;
+  padding: 4px;
+}
+.note-palettes .np-copy { position: fixed; left: -500px; top: 0; opacity: 0; }
+.note-palettes.np-dragging .np-slot { cursor: grabbing; }
+.note-palettes .np-ghost {
+  position: fixed;
+  z-index: 21;
+  padding: 3px 7px;
+  background: var(--popup-background);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  pointer-events: none;
+  box-shadow: 0 2px 10px color-mix(in srgb,var(--shadow-color) 20%, transparent);
+}
+.note-palettes .np-ghost::before {
+  content: '';
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -.13em;
+  margin-right: .35em;
+  background: var(--np-paint);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+}

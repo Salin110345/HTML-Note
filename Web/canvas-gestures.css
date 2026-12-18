@@ -1,0 +1,84 @@
+.marquee-preview {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  border: 1px solid var(--selection-accent);
+  background: color-mix(in srgb, var(--selection-accent) 16%, transparent);
+}
+.marquee-hit.text-object { border-color: var(--selection-accent); }
+.marquee-hit.shape-object > svg > path { stroke: var(--selection-accent); stroke-width: 2.5; }
+.marquee-hit.line-object .connector-selection { opacity: .55; }
+.canvas.marquee-ready, .canvas.marquee-ready :is(.canvas-object, .connector-hit, .resize-handle, .connector-point) {
+  cursor: crosshair !important;
+}
+/* Keep the initial press on the canvas even when it is above a nested web page. */
+.canvas.marquee-ready .attachment-html-frame { pointer-events: none; }
+
+.canvas[data-mode="draw"] .canvas-object:is(.shape-object, .text-object) { cursor: crosshair; }
+.canvas[data-mode="draw"] .fill-hit,
+.canvas[data-mode="draw"] .connector-hit { cursor: move; }
+/* The preview stays mounted at its current scroll position. In particular,
+   a nested HTML document must never take the first press or wheel event. */
+.canvas[data-mode="draw"] .frame-content[inert],
+.canvas[data-mode="draw"] .frame-content[inert] * { pointer-events: none !important; }
+.canvas[data-mode="draw"] #world > .shape-object.loaded-frame.fill-hollow { pointer-events: auto; }
+.resize-frame {
+  position: absolute;
+  pointer-events: none;
+  outline: 1px solid color-mix(in srgb, var(--selection-accent) 75%, transparent);
+}
+.resize-handle {
+  position: absolute;
+  display: block;
+  pointer-events: auto;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+}
+.resize-handle:hover, .resize-handle:active { background: transparent; }
+.resize-handle::before {
+  content: '';
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 1px;
+  border: 1px solid var(--selection-accent);
+  background: var(--canvas-chrome-background);
+}
+.resize-handle[data-edge="n"], .resize-handle[data-edge="s"] { left: 0; right: 0; height: 11px; cursor: ns-resize; }
+.resize-handle[data-edge="n"] { top: 0; transform: translateY(-50%); }
+.resize-handle[data-edge="s"] { bottom: 0; transform: translateY(50%); }
+.resize-handle[data-edge="w"], .resize-handle[data-edge="e"] { top: 0; bottom: 0; width: 11px; cursor: ew-resize; }
+.resize-handle[data-edge="w"] { left: 0; transform: translateX(-50%); }
+.resize-handle[data-edge="e"] { right: 0; transform: translateX(50%); }
+.resize-handle[data-edge*="n"]:not([data-edge="n"]) { top: 0; }
+.resize-handle[data-edge*="s"]:not([data-edge="s"]) { top: 100%; }
+.resize-handle[data-edge*="e"]:not([data-edge="e"]) { left: 100%; }
+.resize-handle[data-edge*="w"]:not([data-edge="w"]) { left: 0; }
+.resize-handle[data-edge="nw"], .resize-handle[data-edge="se"] { cursor: nwse-resize; }
+.resize-handle[data-edge="ne"], .resize-handle[data-edge="sw"] { cursor: nesw-resize; }
+.resize-handle:is([data-edge="nw"], [data-edge="se"], [data-edge="ne"], [data-edge="sw"]) {
+  transform: translate(-50%, -50%);
+  width: 14px;
+  height: 14px;
+}
+.anchor-marker {
+  cursor: crosshair;
+  pointer-events: auto;
+  width: 11px;
+  height: 11px;
+  border-width: 2px;
+}
+.anchor-marker[data-anchor-index="8"] {
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 0 0 2px var(--canvas-chrome-background);
+}
+.anchor-marker:hover, .anchor-marker.anchor-hot { background: var(--connector-guide); }
+.canvas-guide path.connector-centers { stroke-width: 2; }
+.line-occluded > .line-label { visibility: hidden; }

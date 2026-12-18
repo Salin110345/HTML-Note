@@ -1,0 +1,119 @@
+.workspace { flex-direction: column; overflow: hidden; }
+.workspace-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.dock-strip { display: flex; flex-direction: column; flex: none; min-height: 0; min-width: 0; }
+.dock-strip:not(:has(> .dock-panel:not([hidden]))) { display: none; }
+.dock-top, .dock-bottom { max-height: 43%; overflow: auto; }
+.dock-left, .dock-right { max-width: 42%; overflow: auto; }
+.dock-left { align-items: flex-start; }
+.dock-right { align-items: flex-end; }
+
+.dock-panel, .dock-panel.layers {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  max-width: 100%;
+  background: var(--toolbar-background);
+  border: 1px solid var(--border-color);
+  padding: 7px 9px 9px;
+}
+.dock-panel.layers { background: var(--layers-background); }
+.dock-panel[hidden] { display: none; }
+.dock-panel:is([data-dock="top"], [data-dock="bottom"]) { width: var(--panel-width, 100%); height: var(--panel-height, auto); }
+.dock-panel[data-dock="left"], .dock-panel[data-dock="right"] { width: var(--panel-width, 205px); height: var(--panel-height, auto); }
+.dock-left > .dock-panel:not(.sized-height), .dock-right > .dock-panel:not(.sized-height) { flex: 1 1 0; }
+.dock-panel[data-dock="top"] { border-width: 0 1px 1px 0; }
+.dock-panel[data-dock="bottom"] { border-width: 1px 1px 0 0; }
+.dock-panel[data-dock="left"] { border-width: 0 1px 0 0; }
+.dock-panel[data-dock="right"] { border-width: 0 0 0 1px; }
+
+.dock-floating { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.dock-panel[data-dock="floating"], .dock-panel.layers[data-dock="floating"] {
+  position: absolute;
+  left: var(--panel-x, 26px);
+  top: var(--panel-y, 29px);
+  width: var(--panel-width, 300px);
+  height: var(--panel-height, 220px);
+  border-radius: 11px;
+  background: var(--floating-background);
+  box-shadow: 0 8px 29px color-mix(in srgb, var(--shadow-color) 18%, transparent);
+  pointer-events: auto;
+}
+
+.panel-heading, .layers-heading.panel-heading { display: flex; align-items: center; justify-content: flex-start; gap: 7px; padding: 0 2px 6px; flex: none; }
+.panel-heading h2 { margin: 0; font-size: var(--ui-small-size); font-weight: 600; }
+.layers-heading #page-name { margin-left: auto; }
+.panel-grip {
+  position: relative;
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  color: var(--icon-color);
+  background: transparent;
+  border-color: transparent;
+}
+.panel-grip:hover { color: var(--hover-text); background: var(--hover-background); }
+.panel-grip:active { cursor: grabbing; color: var(--pressed-text); background: var(--pressed-background); }
+.panel-grip::before {
+  content: '';
+  position: absolute;
+  inset: 3px 6px;
+  background-image: radial-gradient(circle, currentColor 1px, transparent 1.3px);
+  background-size: 5px 5px;
+  background-position: center;
+}
+.dock-panel .layer-list, .dock-panel .tools-content { overflow: auto; flex: 1 1 auto; min-height: 0; }
+.dock-panel .layer-list { align-content: start; }
+.dock-panel.layers[data-orientation="horizontal"] .layer-list { display: flex; align-items: flex-start; }
+.dock-panel.layers[data-orientation="horizontal"] .layer-list > * { min-width: 155px; flex: none; }
+.tools-panel[data-orientation="horizontal"] { flex-direction: row; align-items: flex-start; gap: 9px; }
+.tools-panel[data-orientation="horizontal"] .tools-heading { padding-right: 9px; border-right: 1px solid var(--divider-color); }
+.tools-panel[data-orientation="horizontal"] .tools-content { display: flex; align-items: flex-start; gap: 10px; max-height: 100%; }
+.tools-panel[data-orientation="vertical"] .tools-content { display: flex; flex-direction: column; gap: 8px; }
+.tools-panel .tools-content { min-width: 0; }
+
+.dock-menu {
+  position: absolute;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(42px, 1fr));
+  gap: 3px;
+  min-width: 120px;
+  padding: 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--popup-background);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--shadow-color) 18%, transparent);
+  z-index: 4;
+  pointer-events: auto;
+}
+.dock-menu[hidden], .dock-direction, .dock-stretch { display: none; }
+.dock-menu[data-floating="true"] .dock-direction { display: block; grid-column: 1 / -1; }
+.dock-menu[data-top-tools="true"] .dock-stretch { display: block; grid-column: 1 / -1; }
+.dock-menu button { font-size: var(--ui-caption-size); min-height: 24px; }
+
+.dock-resize { position: absolute; display: block; touch-action: none; z-index: 1; }
+.dock-resize-west, .dock-resize-east { top: 3px; bottom: 5px; width: 6px; cursor: ew-resize; }
+.dock-resize-west { left: 0; }
+.dock-resize-east { right: 0; }
+.dock-resize-north, .dock-resize-south { left: 6px; right: 7px; height: 6px; cursor: ns-resize; }
+.dock-resize-north { top: 0; }
+.dock-resize-south { bottom: 0; }
+.dock-resize-corner { right: 0; bottom: 0; width: 9px; height: 9px; cursor: nwse-resize; }
+.dock-panel[data-dock="left"] .dock-resize-west,
+.dock-panel[data-dock="right"] :is(.dock-resize-east, .dock-resize-corner),
+.dock-panel:not([data-dock="bottom"]) .dock-resize-north,
+.dock-panel[data-dock="bottom"] :is(.dock-resize-west, .dock-resize-south, .dock-resize-corner),
+.dock-panel[data-dock="top"] .dock-resize-west { display: none; }
+.dock-resize:hover { background: var(--hover-background); }
+
+#dock-target { position: absolute; z-index: 6; border: 2px solid var(--focus-color); background: color-mix(in srgb, var(--selection-accent) 20%, transparent); border-radius: 9px; pointer-events: none; }
+#dock-target[data-preview="top"] { inset: 3px 3px auto; height: 51px; }
+#dock-target[data-preview="bottom"] { inset: auto 3px 3px; height: 51px; }
+#dock-target[data-preview="left"] { inset: 3px auto 3px 3px; width: 52px; }
+#dock-target[data-preview="right"] { inset: 3px 3px 3px auto; width: 52px; }
+#dock-target[data-preview="floating"] { left: var(--preview-x); top: var(--preview-y); width: var(--preview-width); height: var(--preview-height); }

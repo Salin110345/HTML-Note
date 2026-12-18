@@ -1,0 +1,22 @@
+# Local builds, SDK and test output
+/dist/
+/.sdk/
+/bin/
+/obj/
+HtmlNotes-Flow-*/
+*.log
+*.user
+.vs/
+
+# Local notes and attachments
+Files/
+*-HTML/
+*.html
+!Web/index.html
+*.WebView2/
+.env
+.env.*
+*.pfx
+*.key
+Thumbs.db
+.DS_Store

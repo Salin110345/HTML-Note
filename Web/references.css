@@ -1,0 +1,41 @@
+:root { --binding-label: #707778; }
+.canvas-object[data-binding]::after {
+  content: attr(data-binding); position: absolute; right: 0; bottom: 100%;
+  font: 12px/1.2 var(--ui-font, "Microsoft YaHei UI", sans-serif);
+  color: var(--binding-label); white-space: nowrap; pointer-events: none;
+  background: color-mix(in srgb, var(--canvas-background) 82%, transparent);
+}
+.canvas-object.binding-frame[data-binding]::after { right: 3%; bottom: 97%; }
+.binding-tag { font-size: var(--ui-caption-size); padding: 2px 6px; color: var(--muted-text); white-space: nowrap; }
+.tools-heading:has(.binding-tag:not([hidden])) { flex-wrap: wrap; }
+.binding-detail, .binding-path, .file-dialog-body strong, .asset-notice { overflow-wrap: anywhere; }
+.file-dialog-footer { flex-wrap: wrap; }
+.asset-notice { border: 1px solid var(--divider-color); border-radius: 7px; padding: 12px; line-height: 1.65; }
+.binding-help, .binding-path { margin: 0; color: var(--muted-text); font-size: var(--ui-small-size); }
+.file-field[hidden], .binding-tag[hidden] { display: none; }
+.file-dialog .file-choice { display: flex; gap: 8px; flex-wrap: wrap; }
+.reference-text { resize: vertical; min-height: 10em; width: 100%; font: inherit; }
+.note-preview { display: flex; flex-direction: column; padding: 0; }
+.note-preview-header { display: flex; align-items: center; gap: 6px; padding: 4px; font-size: var(--ui-caption-size); color: var(--muted-text); }
+.note-preview-header select { flex: 1; min-width: 0; color: inherit; font: inherit; background: var(--preview-detail-background); border: none; }
+.note-preview-surface { flex: 1; min-height: 0; position: relative; overflow: hidden; background: var(--canvas-background); }
+.note-preview-world { position: absolute; transform-origin: 0 0; inset: 0; }
+.note-preview:not(.expanded-attachment) .note-preview-world, .note-preview:not(.expanded-attachment) .canvas-object { pointer-events: none; }
+.expanded-attachment .note-preview-world .canvas-object { cursor: text; }
+.ai-layer-action { padding: 0 4px; font-size: var(--ui-caption-size); }
+.file-dialog.ai-review[open] { display: flex; flex-direction: column; overflow: hidden; }
+.ai-review .file-dialog-header, .ai-review .file-dialog-footer { flex: none; }
+.ai-review .file-dialog-body { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding-block: 12px; }
+.ai-review .file-dialog-body > * { flex: none; }
+.ai-review .file-dialog-footer { border-top: 1px solid var(--divider-color); }
+.ai-review p { margin: 0; overflow-wrap: anywhere; }
+.ai-review label { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.ai-review input[type=checkbox] { flex: none; width: 16px; height: 16px; accent-color: var(--focus-color); }
+.ai-review .ai-warning { border: 1px solid var(--border-color); border-left: 4px solid var(--focus-color); border-radius: 8px; padding: 12px; }
+.ai-review .ai-warning label { margin-top: 10px; font-weight: 600; }
+.ai-compare { display: grid; grid-template-columns: minmax(0,1fr); }
+.ai-compare label { padding: 10px 6px; border-top: 1px solid var(--divider-color); }
+.ai-compare label:has(input:checked) { background: color-mix(in srgb, var(--focus-color) 10%, transparent); }
+.ai-compare-content { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; font-size: var(--ui-small-size); }
+.ai-compare-content code { white-space: pre-wrap; color: var(--muted-text); }
+.ai-review .file-dialog-footer { flex-wrap: wrap; }

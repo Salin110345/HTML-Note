@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src https://*.preview.notecanvas.app; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>画布笔记</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="file-ui.css">
+  <link rel="stylesheet" href="panels.css">
+  <link rel="stylesheet" href="file-directory.css">
+  <link rel="stylesheet" href="canvas-tools.css">
+  <link rel="stylesheet" href="line-labels.css">
+  <link rel="stylesheet" href="canvas-gestures.css">
+  <link rel="stylesheet" href="object-properties.css">
+  <link rel="stylesheet" href="layers.css">
+  <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="containers.css">
+  <link rel="stylesheet" href="references.css">
+  <link rel="stylesheet" href="motion.css">
+  <link rel="stylesheet" href="time-track.css">
+  <link rel="stylesheet" href="timeline.css">
+  <link rel="stylesheet" href="scaling.css">
+  <link rel="stylesheet" href="format-brush.css">
+  <link rel="stylesheet" href="palettes.css">
+  <link rel="stylesheet" href="color-editor.css">
+  <script src="settings.js"></script>
+  <script src="topbar.js" defer></script>
+  <script src="panels.js" defer></script>
+  <script src="canvas-geometry.js" defer></script>
+  <script src="line-style.js" defer></script>
+  <script src="rich-text.js" defer></script>
+  <script src="rich-clipboard.js" defer></script>
+  <script src="rich-editor.js" defer></script>
+  <script src="fill.js" defer></script>
+  <script src="palettes.js" defer></script>
+  <script src="color-editor.js" defer></script>
+  <script src="draw-memory.js" defer></script>
+  <script src="object-properties.js" defer></script>
+  <script src="line-labels.js" defer></script>
+  <script src="markdown-history.js" defer></script>
+  <script src="drawing-coverage.js" defer></script>
+  <script src="canvas.js" defer></script>
+  <script src="container-title.js" defer></script>
+  <script src="containers.js" defer></script>
+  <script src="elastic-edges.js" defer></script>
+  <script src="motion.js" defer></script>
+  <script src="attachments.js" defer></script>
+  <script src="attachment-html.js" defer></script>
+  <script src="references.js" defer></script>
+  <script src="asset-session.js" defer></script>
+  <script src="ai-layers.js" defer></script>
+  <script src="time-track.js" defer></script>
+  <script src="time-controls.js" defer></script>
+  <script src="format-brush.js" defer></script>
+  <script src="time-tools.js" defer></script>
+  <script src="timeline.js" defer></script>
+  <script src="scale-focus.js" defer></script>
+  <script src="scaling.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="file-directory.js" defer></script>
+  <script src="save-paths.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div id="topbar-scroll" class="topbar-scroll">
+      <div id="topbar-content" class="topbar-content">
+        <div class="app-identity"><span class="app-mark" aria-hidden="true"></span><strong>画布笔记</strong></div>
+        <div class="document-heading">
+          <span id="document-name">未命名笔记</span>
+          <span id="document-state" role="status"></span>
+        </div>
+        <div class="document-actions" aria-label="文件操作">
+          <button id="new-note" type="button" title="新建笔记">新建</button>
+          <button id="open-file" type="button" title="打开 HTML 文件">打开</button>
+          <button id="toggle-file-directory" type="button" aria-controls="file-directory" aria-expanded="true">目录</button>
+          <button id="show-note-folder" type="button" aria-label="打开所在文件夹" title="打开所在文件夹">
+            <svg width="1.22em" height="1.22em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 18V5a1.5 1.5 0 0 1 1.5-1.5H9l2.5 3H19A1.5 1.5 0 0 1 20.5 8v1"/>
+              <path d="M3 18.5 5.3 11a1 1 0 0 1 1-.7H21a1 1 0 0 1 1 1.3l-2.3 7.1a1.5 1.5 0 0 1-1.4 1.1H4.1A1.1 1.1 0 0 1 3 18.5Z"/>
+            </svg>
+          </button>
+          <button id="toggle-timeline" type="button" aria-controls="timeline-panel" aria-expanded="false" title="显示或收起时间轴">时间轴</button>
+          <button id="save-file" type="button" class="primary" title="保存 (Ctrl+S)">保存</button>
+          <button id="open-settings" type="button" aria-haspopup="dialog">设置</button>
+        </div>
+      </div>
+    </div>
+    <div id="topbar-resize" class="topbar-resize" role="separator" tabindex="0" aria-orientation="horizontal"
+      aria-label="调整文件操作栏高度" aria-controls="topbar-scroll" title="拖动调整文件操作栏高度"></div>
+  </header>
+  <div id="workspace" class="workspace">
+    <div class="dock-strip dock-top" data-dock-slot="top">
+      <section class="tools-panel dock-panel" data-panel="tools" data-dock="top" data-orientation="horizontal" aria-label="绘画工具栏">
+        <div class="panel-heading tools-heading">
+          <button type="button" class="panel-grip" aria-label="移动工具栏" aria-expanded="false" title="拖动工具栏，或单击选择位置"></button>
+          <h2>工具</h2>
+        </div>
+        <div class="tools-content">
+          <div id="mode-controls"></div>
+          <div id="tool-grid"></div>
+        </div>
+      </section>
+    </div>
+    <div class="workspace-body">
+      <div class="dock-strip dock-left" data-dock-slot="left">
+        <aside id="file-directory" class="file-directory dock-panel" data-panel="files" data-dock="left" data-orientation="vertical" aria-label="文件目录">
+          <div class="panel-heading">
+            <button type="button" class="panel-grip" aria-label="移动文件目录" aria-expanded="false" title="拖动文件目录，或单击选择位置"></button>
+            <h2>目录</h2>
+            <button type="button" id="collapse-file-directory" aria-label="收起文件目录" title="收起文件目录">−</button>
+          </div>
+          <div class="file-directory-content">
+            <div class="file-directory-controls">
+              <button type="button" id="file-directory-root">选择目录</button>
+              <button type="button" id="file-directory-refresh" aria-label="刷新目录" title="刷新目录">↻</button>
+            </div>
+            <span id="file-directory-path" class="file-directory-path"></span>
+            <div id="file-directory-tree"></div>
+            <p id="file-directory-status" role="status" hidden></p>
+          </div>
+        </aside>
+        <aside class="layers dock-panel" data-panel="layers" data-dock="left" data-orientation="vertical" aria-label="图层栏">
+          <div class="layers-heading panel-heading">
+            <button type="button" class="panel-grip" aria-label="移动图层栏" aria-expanded="false" title="拖动图层栏，或单击选择位置"></button>
+            <h2>图层</h2><span id="page-name"></span>
+          </div>
+          <div id="layer-list" class="layer-list"></div>
+        </aside>
+      </div>
+      <main id="canvas" class="canvas" tabindex="0" aria-label="笔记画布">
+        <div id="world" class="world"></div>
+        <div class="canvas-tip" id="canvas-tip">双击画布添加文字</div>
+        <div class="canvas-footer">
+          <span>空格拖动画布</span><span class="canvas-footer-divider"></span>
+          <button type="button" id="zoom-out" aria-label="缩小画布">−</button>
+          <button type="button" id="zoom-default" aria-label="重置缩放">100%</button>
+          <button type="button" id="zoom-in" aria-label="放大画布">＋</button>
+        </div>
+      </main>
+      <div class="dock-strip dock-right" data-dock-slot="right"></div>
+    </div>
+    <div class="dock-strip dock-bottom" data-dock-slot="bottom">
+      <section id="timeline-panel" class="dock-panel timeline-panel" data-panel="timeline" data-dock="bottom" data-orientation="horizontal" aria-label="时间轴栏" hidden>
+        <div class="panel-heading">
+          <button type="button" class="panel-grip" aria-label="移动时间轴栏" aria-expanded="false" title="拖动时间轴或选择停靠位置"></button>
+          <h2>时间轴</h2>
+          <button type="button" id="collapse-timeline" aria-label="收起时间轴">−</button>
+        </div>
+      </section>
+    </div>
+    <div class="dock-floating" data-dock-slot="floating"></div>
+    <div id="dock-target" hidden aria-hidden="true"></div>
+  </div>
+</body>
+</html>

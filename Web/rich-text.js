@@ -1,0 +1,270 @@
+'use strict';
+
+// Text is always plain Unicode. Run offsets use the same UTF-16 units as DOM selections.
+// Only validated style values are serialized, never markup copied from the editor.
+window.NoteRichText = (() => {
+  const type = window.NoteTypography;
+  const supports = object => Boolean(object && !object.attachment &&
+    (object.type === 'text' || window.NoteGeometry.isFrame(object) || window.NoteGeometry.isLine(object)));
+  const alignment = object => object.type === 'text' ? 'left' : 'center';
+  const validAlign = value => ['left', 'center', 'right'].includes(value);
+  const color = value => typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value);
+  const toggles = ['bold', 'italic', 'underline', 'strike'];
+  const attributes = ['fontSize', 'textColor', 'highlight', ...toggles];
+  const defaults = () => ({ fontSize: window.getDefaultTextFontSize(), textColor: '#203332', highlight: '',
+    bold: false, italic: false, underline: false, strike: false });
+  const equal = (a, b) => attributes.every(key => a[key] === b[key]);
+
+  function styleOf(data, base) {
+    const style = { ...base };
+    if (type.valid(data?.fontSize)) style.fontSize = data.fontSize;
+    if (color(data?.textColor)) style.textColor = data.textColor.toLowerCase();
+    if (data?.highlight === '' || color(data?.highlight)) style.highlight = data.highlight.toLowerCase();
+    for (const key of toggles) if (typeof data?.[key] === 'boolean') style[key] = data[key];
+    return style;
+  }
+
+  function append(runs, start, end, style) {
+    if (start >= end) return;
+    const last = runs.at(-1);
+    if (last && last.end === start && equal(last.style, style)) last.end = end;
+    else runs.push({ start, end, style });
+  }
+
+  function normalize(text, input, base) {
+    const runs = [];
+    let at = 0;
+    if (Array.isArray(input)) for (const run of input) {
+      if (!Number.isInteger(run?.start) || !Number.isInteger(run.end) ||
+        run.start < at || run.end <= run.start || run.end > text.length) continue;
+      append(runs, at, run.start, base);
+      append(runs, run.start, run.end, styleOf(run.style, base));
+      at = run.end;
+    }
+    append(runs, at, text.length, base);
+    return runs;
+  }
+
+  function load(object) {
+    const text = typeof object.text === 'string' ? object.text.replace(/\r\n?/g, '\n') : '';
+    const rich = object.richText;
+    const base = styleOf(rich?.defaults, { ...defaults(), fontSize: type.size(object) });
+    base.fontSize = type.size(object);
+    base.textColor = color(object.textColor) ? object.textColor.toLowerCase() : '#203332';
+    const runs = normalize(text, rich?.runs, base);
+    const align = text.split('\n').map((_, i) => validAlign(rich?.align?.[i]) ? rich.align[i] : alignment(object));
+    const doc = { text, base, runs, align };
+    if (window.NoteGeometry.isLine(object)) doc.autoFont = window.NoteLineStyle.autoFont(object);
+    return doc;
+  }
+
+  function save(object, doc) {
+    object.text = doc.text;
+    // Two separate range edits can end up looking identical. Keep the
+    // document colour defaults until a whole-object command changes them.
+    const only = doc.runs.length === 1 && doc.runs[0].style;
+    const keepRun = only && (only.textColor !== doc.base.textColor || only.highlight !== doc.base.highlight);
+    const base = only && !keepRun ? only : doc.base;
+    const automatic = window.NoteGeometry.isLine(object) && doc.autoFont && base.fontSize === doc.base.fontSize;
+    if (automatic) delete object.fontSize;
+    else object.fontSize = base.fontSize;
+    object.textColor = base.textColor;
+    const rich = {};
+    const { fontSize, textColor, ...other } = base;
+    if (other.highlight || toggles.some(key => other[key])) rich.defaults = other;
+    if (doc.runs.length > 1 || keepRun) {
+      // Bold/color changes must not freeze the current computed label size.
+      rich.runs = !automatic ? doc.runs : doc.runs.map(run => {
+        if (run.style.fontSize !== base.fontSize) return run;
+        const style = { ...run.style };
+        delete style.fontSize;
+        return { ...run, style };
+      });
+    }
+    if (doc.align.some(value => value !== alignment(object))) rich.align = doc.align;
+    if (Object.keys(rich).length) object.richText = rich;
+    else delete object.richText;
+  }
+
+  function lines(doc) {
+    let at = 0;
+    return doc.text.split('\n').map((value, i) => {
+      const start = at;
+      at += value.length + 1;
+      return { i, start, end: at - 1, value };
+    });
+  }
+
+  function fullLine(line, from, to) {
+    const { start, end, value } = line;
+    if (!value.trim()) return from <= start && to >= end && (to > start || from < start);
+    return from <= end - value.trimStart().length && to >= start + value.trimEnd().length;
+  }
+
+  const selected = (doc, selection) => selection && selection.from !== selection.to
+    ? selection : { from: 0, to: doc.text.length };
+
+  function state(doc, selection) {
+    const { from, to } = selected(doc, selection);
+    const result = {};
+    const chosen = doc.runs.filter(run => run.end > from && run.start < to);
+    const first = chosen[0]?.style ?? doc.base;
+    for (const key of attributes) result[key] = chosen.every(run => run.style[key] === first[key]) ? first[key] : null;
+    const targets = lines(doc).filter(line => !doc.text || fullLine(line, from, to));
+    result.canAlign = targets.length > 0;
+    result.align = result.canAlign && targets.every(line => doc.align[line.i] === doc.align[targets[0].i])
+      ? doc.align[targets[0].i] : null;
+    return result;
+  }
+
+  function format(doc, object, selection, key, value) {
+    if (key === 'autoFont' && window.NoteGeometry.isLine(object)) {
+      const fontSize = window.NoteLineStyle.font(object);
+      const runs = doc.runs.map(run => run.style.fontSize === doc.base.fontSize
+        ? { ...run, style:{ ...run.style, fontSize } } : run);
+      return { ...doc, autoFont:true, base:{ ...doc.base, fontSize }, runs };
+    }
+    const { from, to } = selected(doc, selection);
+    const whole = from === 0 && to === doc.text.length;
+    if (key === 'align' && !validAlign(value)) return doc;
+    if (key === 'fontSize' && !type.valid(value)) return doc;
+    if ((key === 'textColor' || key === 'highlight') && !color(value) && !(key === 'highlight' && value === '')) return doc;
+    if (key === 'sizeDelta' && !Number.isFinite(value)) return doc;
+    if (toggles.includes(key)) value = value ?? !state(doc, selection)[key];
+    let align = doc.align;
+    if (key === 'align' || key === 'clear') {
+      align = lines(doc).map(line => whole || fullLine(line, from, to)
+        ? key === 'clear' ? alignment(object) : value : doc.align[line.i]);
+      if (key === 'align') return { ...doc, align };
+    }
+    function transform(style) {
+      if (key === 'clear') return defaults();
+      if (key === 'sizeDelta') return { ...style, fontSize: type.wheelSize(style.fontSize, -value) };
+      return attributes.includes(key) ? { ...style, [key]: value } : style;
+    }
+    const runs = [];
+    for (const run of doc.runs) {
+      append(runs, run.start, Math.min(run.end, from), run.style);
+      append(runs, Math.max(run.start, from), Math.min(run.end, to), transform(run.style));
+      append(runs, Math.max(run.start, to), run.end, run.style);
+    }
+    const next = { ...doc, base: whole ? transform(doc.base) : doc.base, runs, align };
+    if (whole && window.NoteGeometry.isLine(object)) {
+      if (key === 'fontSize' || key === 'sizeDelta') next.autoFont = false;
+      if (key === 'clear') {
+        next.autoFont = true;
+        next.base.fontSize = window.NoteLineStyle.font(object);
+        for (const run of runs) run.style.fontSize = next.base.fontSize;
+      }
+    }
+    return next;
+  }
+
+  function slice(runs, from, to, output, shift) {
+    for (const run of runs) {
+      if (run.start >= to) break;
+      if (run.end > from) append(output, Math.max(from, run.start) + shift, Math.min(to, run.end) + shift, run.style);
+    }
+  }
+
+  function copy(doc, { from, to }) {
+    const runs = [];
+    slice(doc.runs, from, to, runs, -from);
+    const align = lines(doc).filter(line => line.end >= from && line.start <= to)
+      .map(line => fullLine(line, from, to) ? doc.align[line.i] : null);
+    return { text: doc.text.slice(from, to), runs, align };
+  }
+
+  // Sample at a character boundary, independent of the direction of the drag.
+  // Paragraph alignment only travels from and to a complete logical line.
+  function sample(doc, selection) {
+    const { from, to } = selected(doc, selection);
+    const first = doc.text.slice(from, to).search(/\S/);
+    const at = first < 0 ? from : from + first;
+    const style = doc.runs.find(r => r.start <= at && at < r.end)?.style ?? doc.base;
+    const row = lines(doc).find(r => r.start <= at && r.end >= at);
+    const align = row && (fullLine(row, from, to) || !doc.text) ? doc.align[row.i] : null;
+    return { style: { ...style }, align };
+  }
+
+  function paintRange(doc, object, range, sample) {
+    const { from, to } = range, runs = [];
+    slice(doc.runs, 0, from, runs, 0);
+    append(runs, from, to, sample.style);
+    slice(doc.runs, to, doc.text.length, runs, 0);
+    const whole = from === 0 && to === doc.text.length;
+    const align = sample.align ? lines(doc).map(row => fullLine(row, from, to)
+      ? sample.align : doc.align[row.i]) : doc.align;
+    const result = { ...doc, runs, align, base:whole ? sample.style : doc.base };
+    if (whole && window.NoteGeometry.isLine(object)) result.autoFont = false;
+    return result;
+  }
+
+  function insertionStyle(doc, { from, to }) {
+    const position = from === to && from && doc.text[from - 1] !== '\n' ? from - 1 : from;
+    return doc.runs.find(run => run.end > position)?.style ?? doc.runs.at(-1)?.style ?? doc.base;
+  }
+
+  function replace(doc, range, inserted) {
+    const { from, to } = range;
+    const text = doc.text.slice(0, from) + inserted.text + doc.text.slice(to);
+    const runs = [];
+    slice(doc.runs, 0, from, runs, 0);
+    const inline = normalize(inserted.text, inserted.runs, insertionStyle(doc, range));
+    for (const run of inline) append(runs, run.start + from, run.end + from, run.style);
+    slice(doc.runs, to, doc.text.length, runs, inserted.text.length - (to - from));
+    const first = doc.text.slice(0, from).split('\n').length - 1;
+    const last = first + doc.text.slice(from, to).split('\n').length - 1;
+    const parts = inserted.text.split('\n');
+    const middle = parts.map((_, i) => {
+      const hasPrefix = i === 0 && from > 0 && doc.text[from - 1] !== '\n';
+      const hasSuffix = i === parts.length - 1 && to < doc.text.length && doc.text[to] !== '\n';
+      if (!hasPrefix && !hasSuffix && validAlign(inserted.align?.[i])) return inserted.align[i];
+      return doc.align[i > 0 && hasSuffix ? last : first];
+    });
+    return { ...doc, text, base: runs.length ? doc.base : insertionStyle(doc, range), runs,
+      align: [...doc.align.slice(0, first), ...middle, ...doc.align.slice(last + 1)] };
+  }
+
+  function applyStyle(element, style) {
+    element.style.fontSize = style.fontSize + 'px';
+    element.style.color = style.textColor;
+    if (style.highlight) element.style.backgroundColor = style.highlight;
+    if (style.bold) element.style.fontWeight = '700';
+    if (style.italic) element.style.fontStyle = 'italic';
+    const decorations = [style.underline && 'underline', style.strike && 'line-through'].filter(Boolean);
+    if (decorations.length) element.style.textDecorationLine = decorations.join(' ');
+  }
+
+  function render(element, doc) {
+    const fragment = document.createDocumentFragment();
+    let n = 0;
+    element.style.fontSize = doc.base.fontSize + 'px';
+    element.style.color = doc.base.textColor;
+    for (const line of lines(doc)) {
+      const row = document.createElement('div');
+      row.className = 'rich-line';
+      row.style.textAlign = doc.align[line.i];
+      while (doc.runs[n]?.end <= line.start) n++;
+      if (!line.value) {
+        applyStyle(row, doc.runs[n]?.style ?? doc.runs[n - 1]?.style ?? doc.base);
+        row.append(document.createElement('br'));
+      } else {
+        const largest = [];
+        for (let i = n; doc.runs[i]?.start < line.end; i++) {
+          const run = doc.runs[i];
+          const span = document.createElement('span');
+          applyStyle(span, run.style);
+          largest.push(run.style.fontSize);
+          span.textContent = doc.text.slice(Math.max(run.start, line.start), Math.min(run.end, line.end));
+          row.append(span);
+        }
+        row.style.fontSize = largest.reduce((a, b) => Math.max(a, b), 0) + 'px';
+      }
+      fragment.append(row);
+    }
+    element.replaceChildren(fragment);
+  }
+
+  return { supports, load, save, state, format, copy, replace, insertionStyle, render, sample, paintRange };
+})();

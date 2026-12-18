@@ -1,0 +1,44 @@
+/* The canvas clips the measuring line and speed trails without affecting hit testing. */
+.move-effects {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  contain: strict;
+}
+.move-effects svg { display: block; }
+.move-effects[hidden], .motion-distance[hidden] { display: none; }
+.motion-trails, .motion-ruler {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.motion-trails {
+  stroke: var(--motion-trail);
+  filter: drop-shadow(0 1px 1px rgb(23 44 47 / .52));
+}
+.motion-ruler {
+  stroke: var(--motion-ruler);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 1px rgb(16 39 40 / .85)) drop-shadow(0 1px 1px rgb(16 39 40 / .48));
+}
+.motion-origin, .motion-direction { fill: var(--motion-ruler); stroke: none; }
+.motion-ticks { stroke-width: 1.25; }
+.motion-distance {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 3px 8px;
+  border-radius: 5px;
+  color: var(--motion-text);
+  background: var(--motion-label-background);
+  box-shadow: 0 1px 4px rgb(17 45 42 / .22);
+  white-space: nowrap;
+  line-height: 1.35;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.motion-fading { opacity: 0; transition: opacity 175ms ease-out 110ms; }
+.canvas.dragging-objects .object-actions { visibility: hidden; }

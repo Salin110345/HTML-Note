@@ -1,0 +1,15 @@
+.file-directory { background: var(--layers-background); }
+.file-directory[data-dock="left"], .file-directory[data-dock="right"] { width: var(--panel-width, 225px); }
+.file-directory .panel-heading > button:last-child { margin-left: auto; min-width: 24px; }
+.file-directory-content { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; overflow: auto; }
+.file-directory[data-orientation="horizontal"] .file-directory-content { max-height: 146px; }
+.file-directory-controls { display: flex; align-items: center; gap: 5px; }
+.file-directory-controls button { padding: 2px 7px; font-size: var(--ui-caption-size); }
+.file-directory-path { color: var(--muted-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-caption-size); flex: none; }
+#file-directory-tree { font-size: var(--ui-small-size); min-width: 0; }
+.file-directory-group summary { border-radius: 4px; padding: 4px 3px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-directory-children { padding-left: 10px; border-left: 1px solid var(--divider-color); margin-left: 6px; }
+.file-directory-entry { display: block; text-align: left; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; padding: 4px 6px; }
+.file-directory-group summary:hover, .file-directory-entry:hover { background: var(--hover-background); }
+.file-directory-empty, #file-directory-status { color: var(--muted-text); font-size: var(--ui-caption-size); margin: 2px 0; }
+#file-directory-status { color: var(--error-text); overflow-wrap: anywhere; }

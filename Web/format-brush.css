@@ -1,0 +1,20 @@
+#format-brush {
+  display: inline-grid;
+  place-items: center;
+  padding: 3px 6px;
+  flex: none;
+}
+#format-brush svg { width: 1.37em; height: 1.37em; pointer-events: none; }
+#format-brush[aria-pressed=true] {
+  background: var(--pressed-background);
+  color: var(--pressed-text);
+  border-color: var(--selection-accent);
+}
+.canvas.text-brushing :is(.shape-label,.text-object,.line-label,.rich-editor) {
+  pointer-events: auto;
+  user-select: text;
+}
+.canvas.time-painting, .canvas.time-painting :is(.canvas-object,.connector-hit,.text-editor,.shape-label,.line-label,.rich-editor,.rich-editor *),
+.time-track.tt-brushing :is(.tt-node,.tt-node .tt-label) {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='23' height='24' viewBox='0 0 23 24'%3E%3Cpath d='M1 1v13l3-4 3 6 3-2-3-6 5-1Z' fill='%23142222' stroke='white'/%3E%3Cg stroke='%23132222'%3E%3Crect x='10' y='10' width='10' height='5' rx='1' fill='%235ddabc'/%3E%3Cpath d='M20 12h2v5h-6v5h-2v-7h6Z' fill='white'/%3E%3C/g%3E%3C/svg%3E") 1 1, copy !important;
+}
