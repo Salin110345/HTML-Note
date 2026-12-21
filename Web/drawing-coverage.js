@@ -76,11 +76,12 @@ window.NoteDrawingCoverage = (() => {
         if (other.type === 'timelineView') hit = overlaps(other);
         else if (NoteGeometry.shapes[other.type]) {
           if (filled(other)) hit = overlaps(other, pathOf(node));
-          // A loaded preview still occupies the inner 84% of a hollow frame.
-          else if (other.attachment) hit = overlaps({
-            x: other.x+other.width*.08, y: other.y+other.height*.08,
-            width: other.width*.84, height: other.height*.84
-          });
+          // Match the visible contour, including the legacy SVG inset.
+          else if (other.attachment) {
+            const inset = other.exactBounds ? 0 : .03;
+            const ix = other.width*inset + 3, iy = other.height*inset + 3;
+            hit = overlaps({ x:other.x+ix, y:other.y+iy, width:other.width-2*ix, height:other.height-2*iy });
+          }
         }
         if (hit) { obstruction = '上方图层「'+current.name+'」'; break; }
       }

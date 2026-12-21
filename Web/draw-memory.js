@@ -7,7 +7,7 @@ window.NoteDrawMemory = (() => {
   const oldKey = 'html-notes-drawing-paints-v1';
   const drafts = new WeakMap();
   const swaps = new WeakMap();
-  const tools = new Set(['text',...window.NoteGeometry.types.flatMap(row=>row.tools.map(([id])=>id))]);
+  const tools = new Set(['text','curve',...window.NoteGeometry.types.flatMap(row=>row.tools.map(([id])=>id))]);
   const valid = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
   const pathKey = path => path.replaceAll('/','\\').toLowerCase();
 

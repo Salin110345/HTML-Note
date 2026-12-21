@@ -1,0 +1,55 @@
+.canvas[data-mode="comment"] {cursor:crosshair}
+.canvas[data-mode="comment"] .world * {pointer-events:none !important}
+.canvas[data-mode="normal"] .attachment-preview :is(.markdown-rendered,.docx-rendered,.source-lines,.source-table,.xmind-tree) { user-select:text; cursor:text }
+.cm-overlay { position:absolute; inset:0; overflow:visible; pointer-events:none; z-index:2; transform-origin:0 0 }
+.cm-set { pointer-events:none; --cm-unit:calc(var(--cm-zoom)*1px) }
+.cm-preview, .cm-mark, .cm-overlay .cm-bubble, .cm-link { box-sizing:border-box; margin:0; position:absolute; top:0; left:0; }
+.cm-preview { border:calc(1.5px / var(--canvas-zoom,1)) dashed var(--selection-accent); background:color-mix(in srgb,var(--selection-accent) 8%,transparent) }
+.cm-link { overflow:visible; fill:none; stroke:var(--cm-ink); stroke-width:var(--cm-edge) }
+.cm-mark { border:var(--cm-edge) solid var(--cm-ink); pointer-events:none }
+.cm-set.cm-invalid .cm-mark {border-style:dashed}
+.cm-overlay .cm-bubble {
+  pointer-events:auto; display:flex; align-items:center; justify-content:center;
+  border:var(--cm-edge) solid var(--cm-ink); border-radius:.68em;
+  background:var(--cm-fill); padding:.42em .58em; cursor:move;
+  white-space:pre-wrap; text-align:left; overflow-wrap:anywhere;
+  line-height:1.35; font-family:inherit;
+}
+.cm-bubble:has(.cm-editor) {padding:.14em .28em;cursor:text;z-index:5}
+.cm-caption { display:block; max-height:100%; overflow:auto; scrollbar-width:thin; overscroll-behavior:contain }
+.cm-editor {white-space:pre-wrap; display:block; resize:none; width:100%; height:100%; border:0; outline:0; background:transparent; font:inherit; color:inherit; padding:.15em; margin:0; line-height:1.35}
+.cm-selected .cm-bubble,.cm-focus .cm-bubble, .cm-focus .cm-mark {outline:2.3px solid var(--selection-accent);outline-offset:calc(3 * var(--cm-unit))}
+.cm-focus .cm-bubble,.cm-focus .cm-mark {animation:cm-show .7s ease-out 1}
+@keyframes cm-show {from{box-shadow:0 0 0 calc(11 * var(--cm-unit)) color-mix(in srgb,var(--cm-ink) 45%,transparent)} to{box-shadow:none}}
+.cm-compact .cm-bubble {padding:0;cursor:pointer;border-radius:.37em}
+.cm-compact .cm-link {display:none}
+.cm-size { position:absolute; width:calc(10 * var(--cm-unit)); height:calc(10 * var(--cm-unit));
+  background:var(--cm-ink);border:var(--cm-unit) solid var(--cm-fill);
+  right:calc(-4 * var(--cm-unit));bottom:calc(-4 * var(--cm-unit)); cursor:nwse-resize; pointer-events:auto }
+.cm-border { position:absolute; inset:0; cursor:move; pointer-events:auto }
+.cm-border.cm-n, .cm-border.cm-s {height:calc(6 * var(--cm-unit));top:auto;bottom:calc(-3 * var(--cm-unit))}
+.cm-border.cm-n {bottom:auto;top:calc(-3 * var(--cm-unit))}
+.cm-border.cm-e, .cm-border.cm-w {width:calc(6 * var(--cm-unit));left:auto;right:calc(-3 * var(--cm-unit))}
+.cm-border.cm-w {right:auto;left:calc(-3 * var(--cm-unit))}
+.cm-controls,.cm-menu {
+  position:absolute; z-index:10; display:flex; gap:3px; align-items:center; pointer-events:auto; background:var(--popup-background);
+  padding:4px; border:1px solid var(--border-color); border-radius:8px; font-size:var(--ui-caption-size);
+  box-shadow:0 3px 9px color-mix(in srgb,var(--shadow-color) 15%,transparent);
+}
+.cm-controls {transform-origin:top left;transform:scale(var(--cm-zoom)) translateY(calc(-100% - 8px));white-space:nowrap}
+.cm-controls button {padding:2px 5px}
+.cm-color {width:20px;height:20px;padding:1px;cursor:pointer;border:1px solid var(--border-color);border-radius:3px}
+.cm-all {position:absolute;left:0;top:0;cursor:move;font-size:18px;color:var(--cm-ink);background:var(--cm-fill);border-radius:4px;line-height:1;padding:2px;transform-origin:0 0;transform:scale(var(--cm-zoom)) translate(-50%,-50%);pointer-events:auto}
+.cm-menu {position:fixed;z-index:9999;flex-direction:column;align-items:stretch}
+.cm-menu button {padding:5px 12px;text-align:left}
+.cm-attributes {width:min(300px,90vw);max-height:60vh;overflow:auto;padding:10px;gap:8px;color:var(--text-color);overflow-wrap:anywhere}
+.cm-attributes :is(p,blockquote) {margin:0;white-space:pre-wrap}
+.cm-attributes blockquote {border-left:3px solid var(--border-color);padding-left:8px}
+.cm-actions {display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.cm-focus-native {outline:2px solid var(--selection-accent);outline-offset:3px;animation:cm-show .7s ease-out 1}
+.canvas-object.cm-bubble .shape-label {overflow:auto;scrollbar-width:thin}
+.cm-selected .cm-mark {outline:1px dashed var(--selection-accent);outline-offset:2px}
+.cm-fallback {min-height:8em;font:inherit;color:inherit;background:var(--input-background)}
+.canvas[data-mode="draw"] .cm-set:not(:has(.cm-editor)) *,
+.canvas[data-mode="comment"] .cm-set *,
+.canvas.pan-ready .cm-set * {pointer-events:none !important}

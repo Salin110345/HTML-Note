@@ -42,6 +42,41 @@ namespace HtmlNotes
             }
             return NoteFiles.Obj("root", root, "directory", directory, "entries", entries);
         }
+
+        // Search is a read of the disk tree only. It never calls VisitNote,
+        // reads file contents or makes the resulting paths virtual entries.
+        internal static Dictionary<string, object> Search(IEnumerable<string> roots, string query)
+        {
+            var entries = new List<object>();
+            var errors = new List<string>();
+            query = (query ?? "").Trim().Replace('/', Path.DirectorySeparatorChar);
+            if (query.Length > 0)
+            {
+                var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var queue = new Queue<string>(roots.Where(r => !String.IsNullOrWhiteSpace(r)));
+                while (queue.Count > 0)
+                {
+                    string path = queue.Dequeue();
+                    try
+                    {
+                        var dir = new DirectoryInfo(path);
+                        if (!visited.Add(dir.FullName.TrimEnd(Path.DirectorySeparatorChar)) ||
+                            (dir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        foreach (var child in dir.EnumerateFileSystemInfos())
+                        {
+                            if ((child.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                            if (child is DirectoryInfo) queue.Enqueue(child.FullName);
+                            else if (IsHtml(child.Name) && child.FullName.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                                entries.Add(NoteFiles.Obj("path", child.FullName, "name", child.Name, "folder", false));
+                        }
+                    }
+                    catch (IOException e) { errors.Add(path + " · " + e.Message); }
+                    catch (UnauthorizedAccessException e) { errors.Add(path + " · " + e.Message); }
+                    catch (ArgumentException e) { errors.Add(path + " · " + e.Message); }
+                }
+            }
+            return NoteFiles.Obj("entries", entries, "errors", errors);
+        }
     }
 
     internal sealed class RecentHtmlFiles
@@ -50,24 +85,59 @@ namespace HtmlNotes
         private readonly string path = Path.Combine(Ui.ProfileRoot, "recent-html.json");
         private readonly List<string> items = new List<string>();
 
-        private void Reload()
+        // Removal and migration must fail closed if a saved list can't be read.
+        // In particular, they must never replace a locked file with an empty list.
+        internal string[] ReadStored()
+        {
+            string data;
+            try { data = File.ReadAllText(path); }
+            catch (FileNotFoundException) { return new string[0]; }
+            catch (DirectoryNotFoundException) { return new string[0]; }
+            var stored = NoteFiles.Json.Deserialize<string[]>(data);
+            if (stored == null) throw new InvalidDataException("最近打开记录损坏，请检查配置文件。");
+            return stored.Where(item => !String.IsNullOrWhiteSpace(item))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(Limit).ToArray();
+        }
+
+        private bool Reload()
         {
             try
             {
-                if (File.Exists(path))
-                {
-                    var stored = NoteFiles.Json.Deserialize<string[]>(File.ReadAllText(path));
-                    items.Clear();
-                    if (stored != null) items.AddRange(stored.Where(item => !String.IsNullOrWhiteSpace(item)).Distinct(StringComparer.OrdinalIgnoreCase).Take(Limit));
-                }
+                var stored = ReadStored();
+                items.Clear();
+                items.AddRange(stored);
+                return true;
             }
             catch (IOException) { }
+            catch (InvalidDataException) { }
             catch (UnauthorizedAccessException) { }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
+            return false;
         }
 
         internal string[] Paths { get { Reload(); return items.ToArray(); } }
+
+        internal void SetLibraryPositions(IDictionary<string,int> positions)
+        {
+            if (positions == null || positions.Count == 0) return;
+            var updates = new Dictionary<string,int>(positions, StringComparer.OrdinalIgnoreCase);
+            using (NoteFiles.OpenSaveLock(path))
+            {
+                var stored = ReadStored();
+                var merged = stored.Where(item => !updates.ContainsKey(item)).ToList();
+                foreach (var pair in updates.Where(p => p.Value >= 0).OrderBy(p => p.Value))
+                    merged.Insert(Math.Min(pair.Value, merged.Count), pair.Key);
+                var next = merged.Take(Limit).ToArray();
+                if (!stored.SequenceEqual(next, StringComparer.Ordinal))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    NoteFiles.WriteFile(path, Encoding.UTF8.GetBytes(NoteFiles.Json.Serialize(next)), File.Exists(path));
+                }
+                items.Clear();
+                items.AddRange(next);
+            }
+        }
 
         internal void Visit(string file)
         {
@@ -90,9 +160,9 @@ namespace HtmlNotes
         {
             Update(() =>
             {
+                if (!items.Contains(previous, StringComparer.OrdinalIgnoreCase)) return false;
                 var renamed = items.Select(item => String.Equals(item, previous, StringComparison.OrdinalIgnoreCase) ? current : item)
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                if (!renamed.Contains(current, StringComparer.OrdinalIgnoreCase)) renamed.Insert(0, current);
                 items.Clear();
                 items.AddRange(renamed.Take(Limit));
                 return true;
@@ -105,8 +175,7 @@ namespace HtmlNotes
             {
                 using (NoteFiles.OpenSaveLock(path))
                 {
-                    Reload();
-                    if (!change()) return;
+                    if (!Reload() || !change()) return;
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
                     NoteFiles.WriteFile(path, Encoding.UTF8.GetBytes(NoteFiles.Json.Serialize(items)), File.Exists(path));
                 }

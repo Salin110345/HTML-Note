@@ -46,7 +46,7 @@ internal static partial class NoteFiles
                     dialog.Title = "装载文件";
                     dialog.CheckFileExists = true;
                     dialog.RestoreDirectory = true;
-                    dialog.Filter = "可装载文件|*.html;*.htm;*.docx;*.pdf;*.md;*.markdown;*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico;*.avif|所有文件|*.*";
+                    dialog.Filter = "可装载文件|*.html;*.htm;*.docx;*.pdf;*.md;*.markdown;*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico;*.avif;*.txt;*.log;*.csv;*.tsv;*.xmind;" + String.Join(";", SourceExtensions.Select(ext => "*" + ext)) + "|所有文件|*.*";
                     if (path != null) dialog.InitialDirectory = Path.GetDirectoryName(path);
                     return dialog.ShowDialog(new DialogOwner(owner)) == DialogResult.OK ? dialog.FileName : null;
                 }
@@ -70,7 +70,9 @@ internal static partial class NoteFiles
             case "newMarkdown": return NewMarkdown(path, args, owner);
             case "readAttachment": return ReadAttachment(path, attachment, args);
             case "readMarkdownImage": return ReadMarkdownImage(path, attachment, Str(args, "reference"));
-            case "saveMarkdown": return SaveMarkdown(path, attachment, args);
+            case "readSource": return ReadSource(ResolveAttachment(path, attachment), Str(attachment, "kind"));
+            case "saveMarkdown":
+            case "saveSource": return WriteSource(path, attachment, args);
             case "openAttachment":
                 OpenAttachment(path, attachment, Get(args, "folder") is bool && (bool)Get(args, "folder"));
                 return null;
@@ -156,7 +158,7 @@ internal static partial class NoteFiles
             catch (Exception error)
             {
                 if (!(error is IOException || error is UnauthorizedAccessException || error is ArgumentException ||
-                    error is InvalidOperationException || error is NotSupportedException)) throw;
+                    error is InvalidOperationException || error is InvalidDataException || error is NotSupportedException)) throw;
                 failures.Add(String.IsNullOrEmpty(source) ? error.Message : Path.GetFileName(source) + " · " + error.Message);
             }
         }
@@ -175,7 +177,8 @@ internal static partial class NoteFiles
             case ".htm": return "html";
             case ".md":
             case ".markdown": return "markdown";
-            default: throw new InvalidOperationException("请选择 HTML、DOCX、PDF、Markdown 或支持的图片格式。");
+            case ".xmind": return "xmind";
+            default: return TextKind(file);
         }
     }
 
@@ -216,7 +219,11 @@ internal static partial class NoteFiles
         var file = ResolveAttachment(notePath, attachment);
         switch (Str(attachment, "kind"))
         {
-            case "markdown": return ReadMarkdown(file);
+            case "text":
+            case "code":
+            case "table":
+            case "markdown": return ReadSource(file, Str(attachment, "kind"));
+            case "xmind": return XMindDocument(file);
             case "image":
                 return Obj("kind", "image", "dataUrl", ImageDataUrl(Path.GetExtension(file), File.ReadAllBytes(file)));
             case "docx": return Preview.ReadDocx(file);
@@ -225,26 +232,6 @@ internal static partial class NoteFiles
                     Get(args, "width") == null ? 1000 : Convert.ToInt32(Get(args, "width")));
             default: throw new InvalidOperationException("该文件无法预览。");
         }
-    }
-
-    private static Dictionary<string, object> ReadMarkdown(string file)
-    {
-        var text = File.ReadAllText(file, Utf8);
-        return Obj("kind", "markdown", "text", text, "revision", Hash(text), "path", Path.GetFullPath(file));
-    }
-
-    private static object SaveMarkdown(string notePath, Dictionary<string, object> attachment, Dictionary<string, object> args)
-    {
-        var file = ResolveAttachment(notePath, attachment);
-        if (Str(attachment, "kind") != "markdown") throw new InvalidOperationException("请选择 Markdown 文件。");
-        using (var fileLock = OpenSaveLock(file))
-        {
-            if (Str(ReadMarkdown(file), "revision") != Str(args, "revision"))
-                throw new IOException("Markdown 已被其他窗口修改，请关闭后重新打开预览，再合并修改。");
-            if ((File.GetAttributes(file) & FileAttributes.ReadOnly) != 0) throw new UnauthorizedAccessException("此 Markdown 为只读文件。");
-            WriteFile(file, Utf8.GetBytes(Str(args, "text") ?? ""), true);
-        }
-        return ReadMarkdown(file);
     }
 
     private static void OpenAttachment(string notePath, Dictionary<string, object> attachment, bool showFolder)
@@ -256,6 +243,12 @@ internal static partial class NoteFiles
         {
             if (!showFolder || attachment == null || Str(attachment, "kind") == "image") throw;
             file = DocumentAttachmentPath(notePath, attachment);
+        }
+        // Source files and unknown extensions must never be shell-executed as programs.
+        if (!showFolder && new[]{"text","code","table"}.Contains(Str(attachment,"kind")))
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + file + "\"") { UseShellExecute = false });
+            return;
         }
         var target = showFolder ? Path.GetDirectoryName(file) : file;
         Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });

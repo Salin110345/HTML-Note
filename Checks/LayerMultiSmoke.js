@@ -63,6 +63,8 @@
       check(hit('host') && hit('top') && !hit('mid') && !hit('inner'),'preview did not respect selected layers');
     }});
     assertIds('host','top');
+    check(!canvas.ranges.outline.hidden,'the completed selection disappeared');
+    area.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Escape'}));
     drag(area,[0,0],[249,315]);
     assertIds('host');
     row('A').querySelector('.layer-row').focus();

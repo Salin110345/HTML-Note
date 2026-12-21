@@ -28,7 +28,7 @@
     // An L-shaped 240 + 180 drag measures a net displacement of 300.
     down('a',35,74); move(275,74); move(275,254);
     await tick();
-    check(m.label.textContent==='300 px' && !m.label.hidden && !m.root.hidden,'displacement instead of accumulated path');
+    check(m.label.textContent==='300 px' && !m.label.hidden && !m.root.hidden,'displacement instead of accumulated path '+JSON.stringify([m.label.textContent,m.label.hidden,m.root.hidden,c.pointer?.type,c.getObject('a').x,c.getObject('a').y,viewport.getBoundingClientRect().top]));
     check(m.ruler.getAttribute('transform').startsWith('translate(70 90) rotate(36.'),'start center and direction');
     check(m.ticks.getAttribute('d').includes('M50 -6v12') && m.ticks.getAttribute('d').includes('M10 -3v6'),'major/minor ticks');
     check(m.paths.filter(p=>p.getAttribute('d')).length>2,'speed streaks not painted');

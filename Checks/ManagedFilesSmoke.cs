@@ -330,6 +330,16 @@ internal static class ManagedFilesSmoke
         Expect(!File.Exists(original) && File.ReadAllText(bin) == "pdf original" &&
             File.ReadAllText(occupied) == "keep bin" && ((IList)deleted["notices"]).Count == 1, "bin collision");
         File.WriteAllText(original, "keep live");
+        var cutTarget = Path.Combine(root, "剪切批注目标.html");
+        NoteFiles.SaveNew(cutTarget, Note());
+        var pasted = Call(cutTarget, "copyAssets", "source", path, "note", Note(copy));
+        var pastedFile = Resolve(cutTarget, Attachment((Data)pasted["note"], 0));
+        Expect(File.ReadAllText(pastedFile) == "pdf original" && File.ReadAllText(original) == "keep live" &&
+            File.ReadAllText(bin) == "pdf original", "cut attachment uses original bytes without restoring the source");
+        File.WriteAllText(bin, "changed outside the app");
+        ExpectedFailure(() => Call(cutTarget, "copyAssets", "source", path, "note", Note(copy)), "replaced cut file");
+        File.WriteAllText(bin, "pdf original");
+        Console.WriteLine("PASS cross-note paste of a cut attachment with occupied original name and replaced-bin guard.");
         var undo = Call(path, "syncAssets", "before", empty, "after", one);
         var changed = (Data)((IList)undo["changes"])[0];
         Expect((string)changed["oldRef"] == "N-HTML/Pdf/装载1.pdf" &&

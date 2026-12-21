@@ -24,6 +24,9 @@
   <link rel="stylesheet" href="format-brush.css">
   <link rel="stylesheet" href="palettes.css">
   <link rel="stylesheet" href="color-editor.css">
+  <link rel="stylesheet" href="library.css">
+  <script src="library-model.js" defer></script>
+  <script src="library-ui.js" defer></script>
   <script src="settings.js"></script>
   <script src="topbar.js" defer></script>
   <script src="panels.js" defer></script>
@@ -40,11 +43,19 @@
   <script src="line-labels.js" defer></script>
   <script src="markdown-history.js" defer></script>
   <script src="drawing-coverage.js" defer></script>
+  <script src="comment-clipboard.js" defer></script>
   <script src="canvas.js" defer></script>
+  <script src="line-edit.js" defer></script>
+  <script src="selection-range.js" defer></script>
+  <script src="mode-hint.js" defer></script>
+  <link rel="stylesheet" href="workspace-extras.css">
   <script src="container-title.js" defer></script>
   <script src="containers.js" defer></script>
   <script src="elastic-edges.js" defer></script>
   <script src="motion.js" defer></script>
+  <script defer src="lib/katex.min.js"></script>
+  <link rel="stylesheet" href="lib/katex.min.css">
+  <script defer src="document-tools.js"></script>
   <script src="attachments.js" defer></script>
   <script src="attachment-html.js" defer></script>
   <script src="references.js" defer></script>
@@ -57,8 +68,15 @@
   <script src="timeline.js" defer></script>
   <script src="scale-focus.js" defer></script>
   <script src="scaling.js" defer></script>
-  <script src="app.js" defer></script>
+  <script src="comment-shapes.js" defer></script>
+  <script src="comment-links.js" defer></script>
+  <script src="comments.js" defer></script>
+  <link rel="stylesheet" href="comments.css">
+  <script src="review-panel.js" defer></script>
   <script src="file-directory.js" defer></script>
+  <script src="library-removal.js" defer></script>
+  <link rel="stylesheet" href="library-removal.css">
+  <script src="app.js" defer></script>
   <script src="save-paths.js" defer></script>
 </head>
 <body>
@@ -81,6 +99,7 @@
             </svg>
           </button>
           <button id="toggle-timeline" type="button" aria-controls="timeline-panel" aria-expanded="false" title="显示或收起时间轴">时间轴</button>
+          <button id="toggle-review" type="button" aria-controls="review-panel" aria-expanded="false" title="查找、核对或导出当前笔记的批注">批注管理</button>
           <button id="save-file" type="button" class="primary" title="保存 (Ctrl+S)">保存</button>
           <button id="open-settings" type="button" aria-haspopup="dialog">设置</button>
         </div>
@@ -89,6 +108,7 @@
     <div id="topbar-resize" class="topbar-resize" role="separator" tabindex="0" aria-orientation="horizontal"
       aria-label="调整文件操作栏高度" aria-controls="topbar-scroll" title="拖动调整文件操作栏高度"></div>
   </header>
+  <main class="library-home" id="library-home" hidden></main>
   <div id="workspace" class="workspace">
     <div class="dock-strip dock-top" data-dock-slot="top">
       <section class="tools-panel dock-panel" data-panel="tools" data-dock="top" data-orientation="horizontal" aria-label="绘画工具栏">
@@ -110,15 +130,7 @@
             <h2>目录</h2>
             <button type="button" id="collapse-file-directory" aria-label="收起文件目录" title="收起文件目录">−</button>
           </div>
-          <div class="file-directory-content">
-            <div class="file-directory-controls">
-              <button type="button" id="file-directory-root">选择目录</button>
-              <button type="button" id="file-directory-refresh" aria-label="刷新目录" title="刷新目录">↻</button>
-            </div>
-            <span id="file-directory-path" class="file-directory-path"></span>
-            <div id="file-directory-tree"></div>
-            <p id="file-directory-status" role="status" hidden></p>
-          </div>
+          <div class="file-directory-content"></div>
         </aside>
         <aside class="layers dock-panel" data-panel="layers" data-dock="left" data-orientation="vertical" aria-label="图层栏">
           <div class="layers-heading panel-heading">
@@ -138,7 +150,16 @@
           <button type="button" id="zoom-in" aria-label="放大画布">＋</button>
         </div>
       </main>
-      <div class="dock-strip dock-right" data-dock-slot="right"></div>
+      <div class="dock-strip dock-right" data-dock-slot="right">
+        <aside class="dock-panel review-panel" id="review-panel" data-panel="review" data-dock="right" data-orientation="vertical" aria-label="批注管理" hidden>
+          <div class="panel-heading">
+            <button type="button" class="panel-grip" aria-label="移动批注管理栏" aria-expanded="false" title="拖动批注栏，或单击选择位置"></button>
+            <h2>批注管理</h2>
+            <button type="button" id="collapse-review" aria-label="收起批注管理栏">−</button>
+          </div>
+          <div id="review-body"></div>
+        </aside>
+      </div>
     </div>
     <div class="dock-strip dock-bottom" data-dock-slot="bottom">
       <section id="timeline-panel" class="dock-panel timeline-panel" data-panel="timeline" data-dock="bottom" data-orientation="horizontal" aria-label="时间轴栏" hidden>

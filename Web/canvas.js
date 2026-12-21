@@ -84,6 +84,7 @@ window.NoteCanvas = class NoteCanvas {
     this.buildLayerControls();
     this.buildTools();
     this.objectProperties = new window.NoteObjectProperties(this, document.querySelector('.tools-panel'));
+    this.lineEdit = new window.NoteLineEdit(this);
     this.timeline = new window.NoteTimeline(this);
     this.scaling = new window.NoteScaling(this);
     this.setupScaleFocus();
@@ -172,6 +173,20 @@ window.NoteCanvas = class NoteCanvas {
     return this.containers.visibleObjects();
   }
 
+  // A layer selection scopes the next marquee or Ctrl+A. Commands act on
+  // the highlighted components only, regardless of hover or toolbar focus.
+  selectedObjects() {
+    if (!this.selection.size) return [];
+    const selected = [];
+    this.containers.walk(this.page, layer => {
+      if (!this.canEditLayer(layer, this.page)) return;
+      for (const o of layer.objects) {
+        if (this.selection.has(o.id) && this.timeline.visible(o)) selected.push(o);
+      }
+    });
+    return selected;
+  }
+
   ownerPage(layer) {
     return this.note?.pages.find((page) => this.containers.allLayers(page).includes(layer));
   }
@@ -242,6 +257,7 @@ window.NoteCanvas = class NoteCanvas {
     if (note?.recentColors?.length) NotePalettes.seed(note.recentColors);
     this.containers.activeId = null;
     this.noteToken = {};
+    this.ranges?.clear();
     this.undoStack = [];
     this.redoStack = [];
     this.selection.clear();
@@ -274,6 +290,7 @@ window.NoteCanvas = class NoteCanvas {
     if (JSON.stringify(previous) === JSON.stringify(this.note)) return;
     NoteDrawMemory.sync(this, previous);
     if (this.undoStack.length === historySize) this.undoStack.shift();
+    this.ranges?.remember(previous);
     this.undoStack.push(previous);
     this.redoStack.length = 0;
     this.changed();
@@ -287,11 +304,16 @@ window.NoteCanvas = class NoteCanvas {
     const to = redo ? this.undoStack : this.redoStack;
     if (!from.length) return;
     this.timeline.cancelTransient();
-    to.push(structuredClone(this.note));
-    this.note = from.pop();
+    const snapshot = from.pop();
+    if (this.ranges?.restoreSelectionOnly(snapshot, to)) return;
+    const current = structuredClone(this.note);
+    this.ranges?.remember(current);
+    to.push(current);
+    this.note = snapshot;
     NoteDrawMemory.sync(this, to.at(-1));
     this.selection.clear();
     this.manualLine = null;
+    this.ranges?.restore(snapshot);
     this.changed();
     this.render();
   }
@@ -322,9 +344,10 @@ window.NoteCanvas = class NoteCanvas {
   buildTools() {
     const modeControls = document.getElementById('mode-controls');
     const toolGrid = document.getElementById('tool-grid');
-    const modes = [['normal', '选择', '选择模式 (T)，按住 Shift+T 拖动可临时框选'], ['draw', '绘画', '绘画模式 (V)'], ['delete', '删除', '删除模式 (E)']];
+    const modes = [['normal', '选择', '选择模式 (T)，按住 Shift+T 拖动可临时框选'], ['draw', '绘画', '绘画模式 (V)'], ['delete', '删除', '删除模式 (E)'], ['comment','批注','批注 (B)，选中文字后按 Ctrl+Alt+M']];
     this.modeButtons = modes.map(([key, label, title]) => {
-      const item = action(label, title, () => this.setMode(key, false), 'mode-button');
+      const item = action(label, title, () => key==='comment' ? this.comments.start() : this.setMode(key, false), 'mode-button');
+      if (key==='comment') item.addEventListener('pointerdown',e=>e.preventDefault());
       modeControls?.append(item);
       return [key, item];
     });
@@ -350,6 +373,7 @@ window.NoteCanvas = class NoteCanvas {
       buttons.forEach((button, column) => button.setAttribute('aria-pressed', String(this.mode === 'draw' && row === this.toolRow && column === this.toolColumns[row])));
     });
     this.elements.canvas.dataset.mode = this.mode;
+    this.modeHint?.paint();
   }
 
   setMode(mode, toggle) {
@@ -690,17 +714,17 @@ window.NoteCanvas = class NoteCanvas {
       });
       root.addEventListener('keydown', (event) => {
         const row = event.target.closest('.layer-row,.page-select')?.closest('[data-layer-id],.page-row');
-        if (!row || this.editingText(event) || event.isComposing || event.defaultPrevented || event.altKey || event.shiftKey) return;
+        if (!row || !this.hasExplicitLayerSelection() || this.editingText(event) || event.isComposing || event.defaultPrevented || event.altKey || event.shiftKey) return;
         const key = event.key.toLowerCase();
         const ctrl = event.ctrlKey || event.metaKey;
         if (ctrl ? !['x','c','v'].includes(key) : key !== 'delete') return;
         if (key === 'v' && !this.layerClipboard) return;
-        const entry = targetOf(row);
-        if (!entry) return;
+        // Ctrl-clicking a row can leave keyboard focus on a deselected layer.
+        const page = this.page;
+        const layer = this.layerSet?.wholePage ? null : this.layer;
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return;
-        const { page, layer } = entry;
         if (key === 'delete') this.deleteLayerItem(page, layer);
         else if (key === 'v') this.pasteLayerItem(page, layer);
         else this.copyLayerItem(page, layer, key === 'x');
@@ -1057,6 +1081,7 @@ window.NoteCanvas = class NoteCanvas {
     }
     const originals = new Map(this.containers.allLayers(page).flatMap((entry) => entry.objects).map((object) => [object.id, object]));
     const ids = new Map(layers.flatMap((entry) => entry.objects).map((object) => [object.id, newId()]));
+    NoteCommentClipboard.remap(layers, ids);
     const layerIds = new Map();
     const groups = new Map();
     for (const entry of layers) {
@@ -1260,7 +1285,7 @@ window.NoteCanvas = class NoteCanvas {
     this.reflectLayerSelection();
   }
 
-  createLayer(page = this.page, objects = [], aboveLayerId = page === this.page ? this.layer?.id : page?.activeLayerId) {
+  createLayer(page = this.page, objects = [], aboveLayerId = page === this.page ? this.layer?.id : page?.activeLayerId, onInsert) {
     if (!page) return;
     if (page.locked) {
       this.notifyBlocked('请先解锁图层组再新建图层。');
@@ -1273,7 +1298,7 @@ window.NoteCanvas = class NoteCanvas {
     if (!page) return;
     const above = this.containers.allLayers(page).find((layer) => layer.id === aboveLayerId);
     const host = this.containers.parent(above);
-    if (host) return this.containers.createLayer(host, objects, aboveLayerId);
+    if (host) return this.containers.createLayer(host, objects, aboveLayerId, onInsert);
     if (page === this.page) this.containers.activeId = null;
     this.editState(() => {
       const layer = freshLayer(page.layers.length + 1);
@@ -1287,6 +1312,7 @@ window.NoteCanvas = class NoteCanvas {
         this.selection.clear();
         for (const object of objects) this.selection.add(object.id);
       }
+      onInsert?.(layer);
     });
   }
 
@@ -1376,6 +1402,7 @@ window.NoteCanvas = class NoteCanvas {
     });
     this.containers.paint();
     this.timeline.cleanupViews();
+    this.ranges?.paint();
     tip.hidden = objects.length > 0 || Boolean(this.edit) || this.mode !== 'normal' || !this.canEditLayer(this.layer, this.page);
     this.renderContext();
     this.renderHandles();
@@ -1403,6 +1430,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   paint(item, object, byId) {
+    item.classList.toggle('cm-bubble', Boolean(object.commentId));
     const scale = object.displayScale || 1;
     item.style.setProperty('--object-scale', scale);
     if (object.type === 'timelineView') return this.timeline.ui.paintCard(item, object);
@@ -1458,7 +1486,8 @@ window.NoteCanvas = class NoteCanvas {
     if (content) {
       content.hidden = !object.attachment;
       content.style.transform = scale === 1 ? '' : 'scale(' + scale + ')';
-      content.style.width = content.style.height = scale === 1 ? '' : (84 / scale) + '%';
+      content.style.setProperty('--frame-inset',object.exactBounds?'0%':'3%');
+      content.style.width = content.style.height = 'calc((100% - 6px - var(--frame-inset, 0%) * 2) / ' + scale + ')';
       item.classList.toggle('loaded-frame', Boolean(object.attachment));
       content.inert = Boolean(object.attachment && this.mode === 'draw' && this.attachments?.inline?.id !== object.id);
       this.attachments?.hydrateFrame?.(content, object, selected);
@@ -1506,8 +1535,10 @@ window.NoteCanvas = class NoteCanvas {
     canvas.style.setProperty('--canvas-origin-x', `${x}px`);
     canvas.style.setProperty('--canvas-origin-y', `${y}px`);
     zoomDefault.textContent = `${Math.round(zoom * 100)}%`;
+    this.attachments?.layoutInline?.();
     this.positionContext();
     this.renderHandles();
+    this.ranges?.paint();
   }
 
   point(clientX, clientY) {
@@ -1527,6 +1558,7 @@ window.NoteCanvas = class NoteCanvas {
       this.suppressClick = false;
       return;
     }
+    this.ranges?.clear();
     const object = this.targetObject(event.target);
     this.manualLine = object && geometry.isLine(object) ? object.id : null;
     this.recentLineClick = this.manualLine && !event.ctrlKey ? {
@@ -1549,8 +1581,8 @@ window.NoteCanvas = class NoteCanvas {
     }
     if (object) {
       if (object.type === 'timelineView') return this.timeline.ui.open(object.timelineId);
-      if (object.attachment && this.mode === 'draw') return;
-      if (object.attachment && geometry.isFrame(object)) this.attachments?.onDoubleClick?.(object);
+      if (object.attachment && this.mode === 'draw' && !this.attachments?.isEditableText?.(object)) return;
+      if (object.attachment && geometry.isFrame(object)) this.attachments?.onDoubleClick?.(object,event);
       else this.editObject(object, event);
       return;
     }
@@ -1566,6 +1598,7 @@ window.NoteCanvas = class NoteCanvas {
 
   selectObject(object, additive) {
     if (!this.canEditObject(object)) return;
+    this.layerScope = null;
     const members = object.groupId ? this.visibleObjects.filter((member) => member.groupId === object.groupId && this.canEditObject(member)) : [object];
     if (!additive) this.selection.clear();
     const remove = additive && members.every((member) => this.selection.has(member.id));
@@ -1586,7 +1619,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   snap(point, accepts) {
-    return geometry.snap(point, this.visibleObjects, 12 / this.viewport.zoom, accepts);
+    return this.lineEdit.snap(point, accepts);
   }
 
   snapBackground(point, axes) {
@@ -1613,6 +1646,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   cancelGesture() {
+    this.lineEdit?.cancel();
     this.finishPointer(undefined, true);
     this.motion.cancel();
     this.clearDrawPreview();
@@ -1620,6 +1654,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   clearAnchors() {
+    this.lineEdit?.clearTargets();
     this.anchorObject = null;
     this.anchorVisuals.replaceChildren();
   }
@@ -1726,11 +1761,12 @@ window.NoteCanvas = class NoteCanvas {
 
   renderContext() {
     this.context.replaceChildren();
-    const objects = this.visibleObjects.filter((object) => this.selection.has(object.id) && this.canEditObject(object));
+    const objects = this.selectedObjects();
     const editing = this.edit?.object;
     this.objectProperties.refresh(this.timeline.interactive ? [] : editing ? [editing] : objects);
+    this.lineEdit.refresh(!editing && !this.timeline.interactive && objects.length===1 && geometry.isLine(objects[0]) ? objects[0] : null);
     this.references?.toolbar(editing ?? (objects.length === 1 ? objects[0] : null));
-    this.context.hidden = Boolean(editing) || objects.length === 0 || !this.marquee.hidden || this.timeline.interactive;
+    this.context.hidden = Boolean(editing || this.attachments?.inline) || objects.length === 0 || !this.marquee.hidden || this.timeline.interactive;
     this.timeline.ui.selection(objects);
     if (this.context.hidden) return;
     const object = objects[0];
@@ -1740,11 +1776,12 @@ window.NoteCanvas = class NoteCanvas {
       this.context.append(geometry.isLine(object)
         ? action('标注', '编辑连线标注', () => this.editObject(object))
         : action('编辑', '编辑对象', () => this.editObject(object)));
-      if (geometry.isLine(object)) this.context.append(action('重置', '恢复默认弯曲，保留两端的吸附方式', () => this.resetLine(object)));
+      if (geometry.isLine(object)) this.lineEdit.actions(this.context, object);
       this.context.append(action('改色', '修改颜色', event => this.showColors(object,event.currentTarget)));
+      if (object.commentId) this.comments.controls(this.context, object);
       if (object.reference) this.references?.actions(this.context, object);
       if (geometry.isFrame(object)) {
-        const buttons = !object.container && this.attachments?.buttons?.(object);
+        const buttons = this.attachments?.buttons?.(object);
         if (buttons) this.context.append(...(Array.isArray(buttons) ? buttons : [buttons]));
         this.containers.controls(this.context, object);
       }
@@ -1773,7 +1810,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   groupSelection(release) {
-    const objects = this.visibleObjects.filter((object) => this.selection.has(object.id) && this.canEditObject(object));
+    const objects = this.selectedObjects();
     if (!release && objects.length < 2) return;
     if (!this.canModifySelectedGroups()) return;
     this.editState(() => {
@@ -1803,25 +1840,36 @@ window.NoteCanvas = class NoteCanvas {
     return false;
   }
 
-  canRemoveObjects(ids) {
-    const removed = this.containers.descendants(ids);
-    const affected = this.objects.filter((object) => removed.has(object.id) || (geometry.isLine(object) &&
+  removalPlan(ids, allPages) {
+    const layers = (allPages ? this.note.pages : [this.page]).flatMap(p=>this.containers.allLayers(p));
+    const objects = layers.flatMap(layer=>layer.objects);
+    const removed = new Set(ids);
+    for(const o of objects) if(removed.has(o.id) && o.container)
+      for(const layer of this.containers.layersOf([o])) for(const child of layer.objects)removed.add(child.id);
+    return {objects,removed,layers};
+  }
+
+  canRemoveObjects(ids, allPages = false) {
+    const {objects,removed} = this.removalPlan(ids,allPages);
+    const affected = objects.filter((object) => removed.has(object.id) || (geometry.isLine(object) &&
       (removed.has(object.start.objectId) || removed.has(object.end.objectId))));
     return this.requireUnlockedObjects(affected);
   }
 
-  removeObjects(ids) {
-    if (!this.canRemoveObjects(ids)) return false;
-    const removed = this.containers.descendants(ids);
-    const byId = new Map(this.objects.map((object) => [object.id, object]));
-    for (const line of this.objects.filter(geometry.isLine)) {
+  removeObjects(ids, allPages = false) {
+    if (!this.canRemoveObjects(ids,allPages)) return false;
+    const {objects,removed,layers} = this.removalPlan(ids,allPages);
+    this.comments?.shapes.beforeRemoval(removed);
+    const byId = new Map(objects.map((object) => [object.id, object]));
+    for (const line of objects.filter(geometry.isLine)) {
       if (removed.has(line.id)) continue;
+      if (!removed.has(line.start.objectId) && !removed.has(line.end.objectId)) continue;
       const points = geometry.linePoints(line, (id) => byId.get(id));
       if (removed.has(line.start.objectId)) line.start = { x: points.from.x, y: points.from.y };
       if (removed.has(line.end.objectId)) line.end = { x: points.to.x, y: points.to.y };
       window.NoteLineStyle.detach(line,points);
     }
-    for (const layer of this.containers.allLayers()) layer.objects = layer.objects.filter((object) => !removed.has(object.id));
+    for (const layer of layers) layer.objects = layer.objects.filter((object) => !removed.has(object.id));
     for (const id of removed) this.selection.delete(id);
     if (removed.has(this.manualLine)) this.manualLine = null;
     return true;
@@ -1837,6 +1885,11 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   editObject(object, event) {
+    if (object.attachment) {
+      if (['code','table','text','markdown'].includes(object.attachment.kind)) this.attachments.startInline(object.id);
+      else this.attachments.preview(object);
+      return;
+    }
     if (!this.requireEditableLayer(this.ownerLayer(object))) return;
     if (geometry.isLine(object)) {
       this.manualLine = object.id;
@@ -1850,11 +1903,12 @@ window.NoteCanvas = class NoteCanvas {
   resetLine(object) {
     if (!this.requireEditableLayer(this.ownerLayer(object))) return;
     this.manualLine = null;
-    this.editState(() => { delete object.bend; });
+    this.editState(() => { geometry.setBends(object,[]); });
   }
 
   renderHandles() {
     this.handles.replaceChildren();
+    if (this.attachments?.inline) return;
     if (this.timeline.interactive) return;
     if (this.mode === 'delete') return;
     if (this.selection.size > 1) return this.scaling.groupFrame();
@@ -1883,9 +1937,14 @@ window.NoteCanvas = class NoteCanvas {
     if (!geometry.isLine(line)) return;
     const points = geometry.linePoints(line, (id) => this.getObject(id));
     const box = window.NoteLineLabels.bounds(this.items.get(id));
-    for (const [name, label] of [['from', '起点'], ['middle', '中间点'], ['to', '终点']]) {
-      const point = this.screen(points[name]);
+    const knots = points.knots.map((p,i) => ['middle', '拖动途经点 '+(i+1)+'，右键移除', p, i]);
+    for (const [name, label, p, index] of [['from','起点',points.from],...knots,['to','终点',points.to]]) {
+      const point = this.screen(p);
       const handle = action('', label, () => {}, 'connector-point');
+      if (name === 'middle') {
+        handle.dataset.waypoint = index;
+        handle.addEventListener('contextmenu', event => this.lineEdit.remove(event,line,index));
+      }
       if (box && name === 'middle') {
         const top = this.screen(box), zoom = this.viewport.zoom;
         if (point.x >= top.x - 6 && point.x <= top.x + box.width * zoom + 6 &&
@@ -2148,10 +2207,15 @@ window.NoteCanvas = class NoteCanvas {
     },done:()=>this.elements.canvas.focus({preventScroll:true})});
   }
 
+  inLibrary(event) {
+    return document.body?.classList?.contains('home-active') ||
+      !!event.target?.closest?.('.library-home,#file-directory,.lib-menu,.lib-dialog');
+  }
+
   // A rich editor can keep a live range while a toolbar button has focus.
   // A cut can also replace its target DOM node before the event reaches us.
   editingText(event) {
-    return Boolean(this.edit || this.attachments?.inline || isInput(event.target) ||
+    return Boolean(this.inLibrary(event) || this.edit || this.attachments?.inline || isInput(event.target) ||
       event.composedPath?.().some(isInput));
   }
 
@@ -2183,6 +2247,15 @@ window.NoteCanvas = class NoteCanvas {
       return;
     }
     if (event.altKey) return;
+    if (key==='delete' || key==='backspace') {
+      if (event.repeat || this.pointer || this.timeline.interactive) return;
+      const target = this.selectedObjects().find(o => key === 'delete' || o.commentId);
+      if (target) {
+        event.preventDefault();
+        this.deleteSelection(target, false);
+      }
+      return;
+    }
     if (key === 'z') {
       event.preventDefault();
       if (!event.repeat && !this.pointer) this.focusTarget(event.shiftKey);
@@ -2191,6 +2264,16 @@ window.NoteCanvas = class NoteCanvas {
     if (event.shiftKey && (key === 'a' || key === 'f')) {
       event.preventDefault();
       if (!this.pointer && !event.repeat) this.containers.setExpanded(this.containers.underPointer(), key === 'a');
+      return;
+    }
+    if (event.shiftKey && (key==='w'||key==='s')) {
+      event.preventDefault();
+      if (!this.pointer && !event.repeat) this.ranges?.shiftLayer(key==='w'?1:-1);
+      return;
+    }
+    if (key === 'b') {
+      event.preventDefault();
+      if (!this.pointer && !event.repeat) this.comments?.start();
       return;
     }
     if (key === 't') {
@@ -2218,6 +2301,7 @@ window.NoteCanvas = class NoteCanvas {
       case 'd': this.clearLayer(event.shiftKey); break;
       case '1': this.mergeLayer(); break;
       case 'escape':
+        this.ranges?.clear();
         this.manualLine = null;
         this.selection.clear();
         this.renderWorld();
@@ -2258,7 +2342,7 @@ window.NoteCanvas = class NoteCanvas {
 
   readGestureModifiers(pointer, event) {
     pointer.ctrl = event.ctrlKey;
-    pointer.shift = event.shiftKey;
+    pointer.shift = event.shiftKey && !pointer.allVisible;
     if (!pointer.shift) pointer.axis = null;
   }
 
@@ -2328,6 +2412,7 @@ window.NoteCanvas = class NoteCanvas {
       this.elements.canvas.classList.add('panning');
       return;
     }
+    if (this.ranges?.start(event)) return;
     if (this.scaling.start(event)) return;
     if (this.containers.start(event)) return;
     if (this.mode === 'delete') return;
@@ -2338,6 +2423,7 @@ window.NoteCanvas = class NoteCanvas {
       const points = geometry.linePoints(line, (objectId) => this.getObject(objectId));
       this.pointer = { id, x, y, type: 'handle', line, name: handle.dataset.point, points, original: structuredClone(this.note), wasConnected: points.connected };
       this.pointer.offsetY = Number(handle.dataset.offsetY) || 0;
+      this.pointer.waypoint = Number(handle.dataset.waypoint) || 0;
       if (handle.dataset.point === 'label') {
         const box = window.NoteLineLabels.bounds(this.items.get(line.id));
         const start = this.point(x, y);
@@ -2360,7 +2446,8 @@ window.NoteCanvas = class NoteCanvas {
     const source = marker && this.getObject(marker.dataset.anchorObject);
     if (source && this.mode === 'draw' && this.isObjectVisible(source) && geometry.isLine({ type: this.tool })) {
       event.preventDefault();
-      const start = geometry.anchors(source)[Number(marker.dataset.anchorIndex)];
+      const nearest = this.snap(this.point(x,y));
+      const start = nearest.objectId ? nearest : geometry.anchors(source)[Number(marker.dataset.anchorIndex)];
       if (start) this.pointer = { id, type: 'draw', x, y, start, rawStart: this.point(x, y), tool: this.tool, layer: this.layer };
       return;
     }
@@ -2388,6 +2475,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   startObjectDrag(pointer) {
+    if (pointer.range && !this.ranges.prepare(pointer)) return false;
     const layer = pointer.layer ?? this.ownerLayer(pointer.object);
     const selected = pointer.layer ? this.selectedLayers() : [];
     const layers = (selected.includes(layer) ? selected : [layer]).filter(candidate => this.canEditLayer(candidate, this.page));
@@ -2412,12 +2500,13 @@ window.NoteCanvas = class NoteCanvas {
     } else {
       if (!this.selection.has(pointer.object.id)) this.selectObject(pointer.object, false);
       if (!this.canModifySelectedGroups()) return false;
-      moved = objects.filter((object) => this.selection.has(object.id));
+      moved = this.selectedObjects();
       const nested = new Set(this.containers.layersOf(moved).flatMap((entry) => entry.objects));
       moved = moved.filter((object) => !nested.has(object));
     }
     pointer.type = 'objects';
     pointer.original = structuredClone(this.note);
+    if (pointer.range) this.ranges.remember(pointer.original, pointer.range);
     const byId = new Map(objects.map((object) => [object.id, object]));
     pointer.objects = moved.map((object) => {
       if (!geometry.isLine(object)) return { object, x: object.x, y: object.y };
@@ -2531,6 +2620,7 @@ window.NoteCanvas = class NoteCanvas {
       deltaX = snapped.x - x;
       deltaY = snapped.y - y;
     }
+    if (pointer.range) this.ranges.translate(pointer,deltaX,deltaY);
     const moved = Boolean(deltaX || deltaY);
     for (const { object, x, y, from, to, start, end, moveStart, moveEnd, points } of pointer.objects) {
       object.x = x + deltaX;
@@ -2585,7 +2675,9 @@ window.NoteCanvas = class NoteCanvas {
       line.labelPosition = window.NoteLineLabels.project(this.items.get(line.id),
         { x: point.x + pointer.offset.x, y: point.y + pointer.offset.y }, true);
     } else if (name === 'middle') {
-      line.bend = geometry.bendAt(point, points.logicalFrom, points.logicalTo);
+      const bends = geometry.lineBends(line).slice();
+      bends[pointer.waypoint ?? 0] = geometry.bendAt(point, points.logicalFrom, points.logicalTo);
+      geometry.setBends(line, bends);
     } else {
       const other = name === 'from' ? points.logicalTo : points.logicalFrom;
       const endpoint = this.lineEndpoint(point, other, null, false);
@@ -2610,31 +2702,30 @@ window.NoteCanvas = class NoteCanvas {
     canvas.classList.remove('panning', 'dragging-objects');
     if (!pointer.remoteFrame && canvas.hasPointerCapture(pointer.id)) canvas.releasePointerCapture(pointer.id);
     if (pointer.type === 'scale') return this.scaling.finish(pointer, event, cancelled);
-    if (!cancelled && pointer.type === 'objects' && !pointer.layer && event && this.timeline.dropOnTrack(pointer,event)) return;
+    if (!cancelled && pointer.type === 'objects' && !pointer.layer && !pointer.range && event && this.timeline.dropOnTrack(pointer,event)) return;
     if (cancelled) {
       this.motion.cancel();
       this.suppressClick = true;
       this.clearDrawPreview();
       this.clearMarquee();
       if (pointer.original) this.note = pointer.original;
+      if (pointer.range) this.ranges.finish(pointer, true);
       this.render();
       return;
     }
     if (event) this.readGestureModifiers(pointer, event);
     if (pointer.type === 'draw' || pointer.type === 'marquee') {
       const dragged = pointer.moved || (event && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) >= dragThreshold);
+      const point = dragged && this.point(event.clientX, event.clientY);
+      const finalDrawing = dragged && pointer.type === 'draw' && this.dragDrawing(pointer, point);
       this.clearDrawPreview();
       this.clearMarquee();
       if (dragged) {
         this.suppressClick = true;
-        const point = this.point(event.clientX, event.clientY);
         if (pointer.type === 'draw') {
-          const drawing = this.dragDrawing(pointer, point);
-          if (drawing) this.commitDrawing(drawing, pointer.layer, pointer.tool);
+          if (finalDrawing) this.commitDrawing(finalDrawing, pointer.layer, pointer.tool);
         } else if (pointer.layers.some(layer => this.canEditLayer(layer, this.page))) {
-          const hits = this.marqueeHits(geometry.drawBox('', pointer.start, point), pointer.layers);
-          this.selection.clear();
-          for (const id of hits) this.selection.add(id);
+          this.ranges.commit(geometry.drawBox('', pointer.start, point), pointer.layers);
           this.renderWorld();
         }
       }
@@ -2654,7 +2745,7 @@ window.NoteCanvas = class NoteCanvas {
       } else this.recentLineClick = { id: line.id, x, y, time: performance.now() };
       return;
     }
-    this.containers.transferring = pointer.type === 'objects' && !pointer.layer;
+    this.containers.transferring = pointer.type === 'objects' && !pointer.layer && !pointer.range;
     if (event && (pointer.type === 'objects' || pointer.type === 'resize')) {
       const dx = event.clientX - pointer.x;
       const dy = event.clientY - pointer.y;
@@ -2665,13 +2756,14 @@ window.NoteCanvas = class NoteCanvas {
       this.containers.move(pointer, event);
       this.motion.moveSheet(pointer);
     }
-    if (event && pointer.type === 'objects' && !pointer.layer && this.containers.windows.size) {
+    if (event && pointer.type === 'objects' && !pointer.layer && !pointer.range && this.containers.windows.size) {
       this.containers.transfer(pointer, this.point(event.clientX, event.clientY));
       this.render();
     }
     if (this.note === pointer.original) this.motion.cancel();
     else this.motion.finish(pointer);
     this.suppressClick = pointer.type !== 'pan' || pointer.moved;
+    if (pointer.range) this.ranges.finish(pointer,false);
     if (pointer.original) this.record(pointer.original);
     else if (pointer.moved && !this.timeline.view && !this.activeFocus()) this.changed();
     if (pointer.type === 'handle') {
@@ -2683,35 +2775,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   showAnchors(point, target) {
-    const pad = 27 / this.viewport.zoom;
-    const marker = target?.closest?.('.anchor-marker');
-    const preferred = marker && this.getObject(marker.dataset.anchorObject);
-    const nearest = this.snap(point);
-    const object = (preferred && this.isObjectVisible(preferred) ? preferred : null) ?? (nearest.objectId ? this.getObject(nearest.objectId) : null) ?? [...this.visibleObjects].reverse().find((entry) => !geometry.isLine(entry) &&
-      point.x >= entry.x - pad && point.x <= entry.x + entry.width + pad &&
-      point.y >= entry.y - pad && point.y <= entry.y + entry.height + pad);
-    if (!object) {
-      this.clearAnchors();
-      return;
-    }
-    if (this.anchorObject !== object.id) {
-      this.clearAnchors();
-      this.anchorObject = object.id;
-      for (const anchor of geometry.anchors(object)) {
-        const dot = node('span', 'anchor-marker');
-        dot.dataset.anchorObject = object.id;
-        dot.dataset.anchorIndex = anchor.anchor;
-        dot.title = anchor.anchor === 8 ? '吸附中心，显示到轮廓' : '固定在这个边缘点';
-        this.anchorVisuals.append(dot);
-      }
-    }
-    for (const anchor of geometry.anchors(object)) {
-      const {x,y} = this.screen(anchor);
-      const dot = this.anchorVisuals.children[anchor.anchor];
-      dot.classList.toggle('anchor-hot',nearest.objectId === object.id && nearest.anchor === anchor.anchor);
-      dot.style.left = `${x}px`;
-      dot.style.top = `${y}px`;
-    }
+    this.lineEdit.showTargets(point);
   }
 
   onWheel(event) {
@@ -2765,7 +2829,10 @@ window.NoteCanvas = class NoteCanvas {
 
   writeClipboard(event, cut = false) {
     if (event.defaultPrevented || this.editingText(event) || document.querySelector('dialog[open]') || !event.clipboardData || !this.selection.size) return;
-    const selected = this.visibleObjects.filter((object) => this.selection.has(object.id) && this.canEditObject(object));
+    if (this.comments?.selectedText?.()) return;
+    const selected = this.selectedObjects();
+    if (!selected.length) return;
+    NoteCommentClipboard.includeBubbles(this, selected);
     const contained = new Set(this.containers.layersOf(selected).flatMap((layer) => layer.objects));
     const source = selected.filter((object) => !contained.has(object));
     if (cut && source.some(item => this.containers.isReference(item))) {
@@ -2779,6 +2846,7 @@ window.NoteCanvas = class NoteCanvas {
       return;
     }
     const objects = structuredClone(source);
+    NoteCommentClipboard.pack(this, objects, copied);
     for (const copy of [...objects, ...this.containers.layersOf(objects).flatMap((layer) => layer.objects)]) {
       if (copy.attachment) {
         copy.clipboardNotePath = this.attachments?.options.path();
@@ -2791,19 +2859,29 @@ window.NoteCanvas = class NoteCanvas {
     }
     if (!objects.length) return;
     event.preventDefault();
-    this.clipboard = { json: JSON.stringify(objects), plain: objects.map((object) => object.text).filter(Boolean).join('\n'), noteToken: this.noteToken };
-    event.clipboardData.setData(copyType, this.clipboard.json);
-    event.clipboardData.setData('text/plain', this.clipboard.plain);
-    if (objects.length === 1 && objects[0].text && richText.supports(objects[0])) {
-      const doc = richText.load(objects[0]);
-      window.NoteRichClipboard.write(event.clipboardData, richText.copy(doc, { from: 0, to: doc.text.length }));
+    const data = { json: JSON.stringify(objects), plain: objects.map((object) => object.text).filter(Boolean).join('\n'), noteToken: this.noteToken };
+    try {
+      event.clipboardData.setData(copyType, data.json);
+      event.clipboardData.setData('text/plain', data.plain);
+      if (objects.length === 1 && objects[0].text && richText.supports(objects[0])) {
+        const doc = richText.load(objects[0]);
+        window.NoteRichClipboard.write(event.clipboardData, richText.copy(doc, { from: 0, to: doc.text.length }));
+      }
+    } catch {
+      return this.notifyBlocked('未能写入剪贴板，原对象已保留。');
     }
-    if (cut) this.editState(() => this.removeObjects(copied));
+    this.clipboard = data;
+    if (cut) {
+      this.editState(() => this.removeObjects(copied));
+      // Re-rendering the layer tree may have removed the active button.
+      this.elements.canvas.focus?.({preventScroll:true});
+    }
   }
 
   paste(event) {
     const canvas = this.elements.canvas;
-    if (event.defaultPrevented || !event.composedPath().includes(canvas) || this.editingText(event) || document.querySelector('dialog[open]') ||
+    const componentFocus = this.selection.size && event.target?.closest?.('.layers,.tools-panel,.object-properties-dialog');
+    if (event.defaultPrevented || (!componentFocus && !event.composedPath().includes(canvas)) || this.editingText(event) || document.querySelector('dialog[open]') ||
       !event.clipboardData || !this.page) return;
     const plain = event.clipboardData.getData('text/plain');
     const custom = event.clipboardData.getData(copyType);
@@ -2901,7 +2979,9 @@ window.NoteCanvas = class NoteCanvas {
     }
   }
 
-  pasteObjects(objects, plain, sameNote, position, page = this.page, layerId = this.importTarget(position).layerId) {
+  pasteObjects(objects, plain, sameNote, position, page = this.page, layerId = this.importTarget(position).layerId, assetsCopied = false) {
+    const original = sameNote && NoteCommentClipboard.destination(this, objects, page);
+    if (original) ({ page, layerId, position } = original);
     if (objects.length) {
       const filter = list => list.filter(o => o.type !== 'timelineView' || (sameNote && page.timelines?.some(t => t.id === o.timelineId)));
       objects = filter(objects);
@@ -2917,12 +2997,12 @@ window.NoteCanvas = class NoteCanvas {
       }
     }
     const members = [...objects, ...this.containers.layersOf(objects).flatMap(layer => layer.objects)];
-    if (!sameNote && members.some(o => o.attachment)) {
+    if (!sameNote && !assetsCopied && members.some(o => o.attachment)) {
       const source = members.find(o => o.clipboardNotePath)?.clipboardNotePath;
       const token = this.noteToken;
       const copy = this.references.copyAssets(objects,source,false).then(items => {
         if (this.noteToken === token && this.note.pages.includes(page))
-          this.pasteObjects(items,plain,true,position,page,layerId);
+          this.pasteObjects(items,plain,false,position,page,layerId,true);
       }).catch(e => this.attachments.report(e));
       this.trackCanvasImport(copy);
       return;
@@ -2940,6 +3020,7 @@ window.NoteCanvas = class NoteCanvas {
     }
     const all = [...objects, ...nested.flatMap((layer) => layer.objects)];
     const ids = new Map(all.map((object) => [object.id, newId()]));
+    NoteCommentClipboard.remap([{ objects }, ...nested], ids);
     const groups = new Map();
     const minX = Math.min(...objects.map((object) => object.x));
     const minY = Math.min(...objects.map((object) => object.y));
@@ -2958,7 +3039,7 @@ window.NoteCanvas = class NoteCanvas {
       }
       delete object.clipboardNotePath;
     }
-    this.createLayer(page, objects, layerId);
+    NoteCommentClipboard.insert(this, objects, page, layerId, sameNote);
   }
 
   previewFileDrop(event) {

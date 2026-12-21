@@ -29,7 +29,7 @@ namespace HtmlNotes
             {
                 var host = new WindowHost();
                 if (arguments.Length == 0)
-                    host.ShowNote(NoteFiles.Create());
+                    host.ShowHome();
                 else
                     host.OpenPath(Path.GetFullPath(arguments[0]));
 
@@ -42,7 +42,7 @@ namespace HtmlNotes
         }
     }
 
-    internal sealed class WindowHost : ApplicationContext
+    internal sealed partial class WindowHost : ApplicationContext
     {
         private WorkspaceWindow workspace;
         private readonly RecentHtmlFiles recent = new RecentHtmlFiles();
@@ -66,11 +66,12 @@ namespace HtmlNotes
 
         internal void NoteRenamed(NoteWindow sender, string previous, string current)
         {
-            recent.Rename(previous, current);
+            RelocateRecent(previous, current);
+            UpdateLibrary(previous, current, false);
             if (String.Equals(NoteFiles.Str(ReferenceClipboard, "source"), previous, StringComparison.OrdinalIgnoreCase))
                 ReferenceClipboard["source"] = current;
             foreach (var tab in workspace.TabContents.OfType<NoteWindow>())
-                if (tab != sender) tab.SourceRenamed(previous, current);
+                if (tab != sender && !tab.IsHome) tab.SourceRenamed(previous, current);
         }
 
         internal Dictionary<string, object> SaveAppearance(Dictionary<string, object> appearance)
@@ -85,14 +86,14 @@ namespace HtmlNotes
         {
             EnsureTabsAvailable();
             path = FileDirectory.HtmlFile(path);
-            if (workspace != null && workspace.ActivateNote(path)) { recent.Visit(path); return; }
+            if (workspace != null && workspace.ActivateNote(path)) { VisitNote(path); return; }
             var document = NoteFiles.OpenWithRecovery(path);
             if (document == null)
                 ShowPage(path);
             else
             {
                 ShowNote(document);
-                recent.Visit(path);
+                VisitNote(path);
             }
         }
 
@@ -102,12 +103,22 @@ namespace HtmlNotes
             ShowWindow(new NoteWindow(this, document));
         }
 
+        internal void ShowHome()
+        {
+            EnsureTabsAvailable();
+            if (workspace != null && workspace.ActivateHome()) return;
+            var document = NoteFiles.Create();
+            document["home"] = true;
+            ShowNote(document);
+        }
+
         internal void ShowPage(string path)
         {
             EnsureTabsAvailable();
             path = FileDirectory.HtmlFile(path);
             if (workspace == null || !workspace.ActivatePage(path)) ShowWindow(new PageWindow(this, path));
             recent.Visit(path);
+            LibraryChanged(null, null, null);
         }
 
         private void EnsureTabsAvailable()
@@ -207,11 +218,14 @@ namespace HtmlNotes
         private Action<bool> closeDecision;
         private IntPtr draftOwner;
         private bool assetsSettled;
+        internal bool IsHome { get; private set; }
 
         internal NoteWindow(WindowHost host, Dictionary<string, object> document)
         {
             this.host = host;
             this.document = document;
+            IsHome = Object.Equals(NoteFiles.Get(document, "home"), true);
+            assetsSettled = IsHome;
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             MinimumSize = new Size(660, 460);
@@ -328,13 +342,18 @@ namespace HtmlNotes
 
                 request.TryGetValue("args", out arguments);
                 var args = arguments as Dictionary<string, object> ?? new Dictionary<string, object>();
-                var response = (string)method == "attachDroppedFiles"
-                    ? NoteFiles.AttachDroppedFiles(DocumentPath, message.AdditionalObjects.Select(item =>
+                object response;
+                if ((string)method == "attachDroppedFiles")
+                {
+                    var paths = message.AdditionalObjects.Select(item =>
                     {
                         var file = item as CoreWebView2File;
                         return file == null ? null : file.Path;
-                    }), draftOwner = Handle)
-                    : Dispatch((string)method, args);
+                    }).ToArray();
+                    if (IsHome) throw new InvalidOperationException("请在笔记画布中装载文件。");
+                    response = NoteFiles.AttachDroppedFiles(DocumentPath, paths, draftOwner = Handle);
+                }
+                else response = Dispatch((string)method, args);
                 var pending = response as Task<Dictionary<string, object>>;
                 if (pending != null)
                     response = await pending;
@@ -349,7 +368,7 @@ namespace HtmlNotes
             }
         }
 
-        // The active native tab owns the path. Never launch a path supplied by page content.
+        // Explorer is fixed by the host. Only select a validated existing file.
         internal static ProcessStartInfo NoteLocation(string notePath)
         {
             if (String.IsNullOrEmpty(notePath)) throw new InvalidOperationException("还未保存在本地");
@@ -361,6 +380,9 @@ namespace HtmlNotes
 
         private object Dispatch(string method, Dictionary<string, object> args)
         {
+            if (method.StartsWith("library", StringComparison.Ordinal)) return LibraryDispatch(method, args);
+            if (IsHome && (method == "dirty" || method == "save" || method == "saveAs" ||
+                method == "renameNote" || method == "recycleLayer" || method == "closeTab")) return null;
             switch (method)
             {
                 case "ready":
@@ -413,13 +435,14 @@ namespace HtmlNotes
 
                         document = NoteFiles.SaveInitial(newPath, args["note"]);
                         NoteFiles.CommitDraftAssets(draftOwner, args["note"] as Dictionary<string, object>, newPath);
-                        host.Recent.Visit(newPath);
+                        host.VisitNote(newPath);
                     }
                     else
                     {
                         object revision;
                         document.TryGetValue("revision", out revision);
                         document = NoteFiles.Save(DocumentPath, args["note"], revision as string);
+                        host.UpdateLibrary(null, DocumentPath, false);
                     }
                     dirty = false;
                     UpdateTitle();
@@ -430,9 +453,11 @@ namespace HtmlNotes
                         NoteFiles.Str(document, "projectRoot"));
                     document = (Dictionary<string, object>)recycled["document"];
                     dirty = !(bool)recycled["saved"];
+                    if (!dirty && DocumentPath != null) host.UpdateLibrary(null, DocumentPath, false);
                     UpdateTitle();
                     return recycled;
                 default:
+                    if (method.StartsWith("review",StringComparison.Ordinal)) return ReviewDispatch(method,args);
                     return DispatchFileOperation(method, args);
             }
         }
@@ -491,7 +516,7 @@ namespace HtmlNotes
                         note["kind"] = "note";
                         return note;
                     }
-                    return new { kind = "html", url = htmlPreview.Register(path) };
+                    return new { kind = "html", url = htmlPreview.Register(path, Object.Equals(NoteFiles.Get(args, "enhanced"), true)) };
                 }
                 if (method == "openAttachment" && !Object.Equals(NoteFiles.Get(args, "folder"), true))
                 {
@@ -516,7 +541,7 @@ namespace HtmlNotes
                     document = saved;
                     dirty = false;
                     UpdateTitle();
-                    host.Recent.Visit(DocumentPath);
+                    host.VisitNote(DocumentPath);
                     if (draftOwner != IntPtr.Zero) NoteFiles.ReleaseDraftImages(draftOwner);
                 }
             }
@@ -557,6 +582,7 @@ namespace HtmlNotes
 
         private void UpdateTitle()
         {
+            if (IsHome) { Text = "首页 · HTML 笔记"; return; }
             string path = DocumentPath;
             Text = (dirty ? "* " : "") + (path == null ? draftTitle ?? "未命名" : Path.GetFileName(path)) + " · HTML 笔记";
         }

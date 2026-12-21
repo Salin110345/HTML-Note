@@ -40,43 +40,65 @@
     return label;
   }
 
-  function inline(parent, text, markdownImage) {
+  // Retain offsets in normalized source without adding visible markers or
+  // serializing source text into attributes. Markdown syntax is not displayed.
+  function mappedText(parent,text,offset,original) {
+    const node=document.createTextNode(text);
+    node.preparedOffset=offset;
+    node.sourceOffset=original(offset);
+    parent.append(node);
+  }
+
+  function inline(parent, text, markdownImage, offset, original) {
     const pattern = /`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|!?\[([^\]]*)\]\((<[^>]+>|[^\s)]+)\)/g;
     let previous = 0;
     for (const match of text.matchAll(pattern)) {
-      parent.append(document.createTextNode(text.slice(previous, match.index)));
+      mappedText(parent,text.slice(previous,match.index),offset+previous,original);
       const token = match[0];
-      if (token.startsWith('`')) parent.append(element('code', '', token.slice(1, -1)));
-      else if (token.startsWith('**') || token.startsWith('__')) parent.append(element('strong', '', token.slice(2, -2)));
-      else if (token.startsWith('*')) parent.append(element('em', '', token.slice(1, -1)));
-      else {
+      const index=offset+match.index;
+      if (token.startsWith('`') || token.startsWith('*') || token.startsWith('__')) {
+        const size = token.startsWith('**') || token.startsWith('__') ? 2 : 1;
+        const mark = element(size===2?'strong':token.startsWith('`')?'code':'em');
+        mappedText(mark,token.slice(size,-size),index+size,original);
+        parent.append(mark);
+      } else {
         const reference = match[2].replace(/^<(.+)>$/, '$1');
-        if (token.startsWith('!')) parent.append(markdownImage(match[1], reference));
+        if (token.startsWith('!')) {
+          const image=markdownImage(match[1], reference);
+          image.sourceOffset=original(index);
+          parent.append(image);
+        }
         else {
-          const link = element('span', 'markdown-link', match[1]);
+          const link = element('span', 'markdown-link');
+          mappedText(link,match[1],index+1,original);
           link.title = reference;
           parent.append(link);
         }
       }
       previous = match.index + token.length;
     }
-    parent.append(document.createTextNode(text.slice(previous)));
+    mappedText(parent,text.slice(previous),offset+previous,original);
   }
 
   function normalizeMarkdownText(text) { return text.replace(/\r\n?/g, '\n'); }
 
-  function markdown(text, markdownImage) {
+  function markdown(text, markdownImage, original = index=>index) {
     const result = element('article', 'markdown-rendered');
     const lines = normalizeMarkdownText(text).split('\n');
+    let at=0;
+    const offsets=lines.map(line=>{const start=at; at+=line.length+1;return start;});
     let chunk = null;
     let list = null;
     let code = null;
     const tableCells = (line) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
-    const addRow = (parent, values, tag) => {
+    const addRow = (parent, values, tag, index) => {
       const row = element('tr');
+      let cursor=0;
       for (const value of values) {
         const cell = element(tag);
-        inline(cell, value, markdownImage);
+        const pos=lines[index].indexOf(value,cursor);
+        cursor=pos+value.length+1;
+        inline(cell, value, markdownImage,offsets[index]+pos,original);
         row.append(cell);
       }
       parent.append(row);
@@ -86,7 +108,7 @@
       const fence = /^\s*(`{3,}|~{3,})/.exec(line);
       if (code) {
         if (fence && fence[1][0] === code.marker) code = null;
-        else code.node.append(`${line}\n`);
+        else mappedText(code.node,`${line}\n`,offsets[index],original);
         continue;
       }
       if (fence) {
@@ -107,9 +129,9 @@
         const table = element('table');
         const head = element('thead');
         const body = element('tbody');
-        addRow(head, tableCells(line), 'th');
+        addRow(head, tableCells(line), 'th', index);
         index++;
-        while (lines[index + 1]?.includes('|') && lines[index + 1].trim()) addRow(body, tableCells(lines[++index]), 'td');
+        while (lines[index + 1]?.includes('|') && lines[index + 1].trim()) addRow(body, tableCells(lines[++index]), 'td',index);
         table.append(head, body);
         result.append(table);
         chunk = list = null;
@@ -120,7 +142,9 @@
       const quote = /^\s*>\s?(.*)$/.exec(line);
       if (heading || quote || /^\s*(?:---+|\*\*\*+)\s*$/.test(line)) {
         const block = element(heading ? `h${heading[1].length}` : quote ? 'blockquote' : 'hr');
-        if (heading || quote) inline(block, heading ? heading[2] : quote[1], markdownImage);
+        const value=heading ? heading[2] : quote?.[1];
+        block.sourceOffset=original(offsets[index]);
+        if (heading || quote) inline(block, value, markdownImage,offsets[index]+line.length-value.length,original);
         result.append(block);
         chunk = list = null;
         continue;
@@ -132,7 +156,7 @@
           result.append(list);
         }
         const row = element('li');
-        inline(row, item[2], markdownImage);
+        inline(row, item[2], markdownImage,offsets[index]+line.length-item[2].length,original);
         list.append(row);
         chunk = null;
         continue;
@@ -141,8 +165,8 @@
       if (!chunk) {
         chunk = element('p');
         result.append(chunk);
-      } else chunk.append(document.createTextNode(' '));
-      inline(chunk, line, markdownImage);
+      } else mappedText(chunk,' ',offsets[index]-1,original);
+      inline(chunk, line, markdownImage,offsets[index],original);
     }
     if (!result.childNodes.length) result.append(element('p', 'preview-placeholder', '空白 Markdown'));
     return result;
@@ -180,6 +204,7 @@
       };
       document.addEventListener('pointerdown', finishOnExit, true);
       document.addEventListener('focusin', finishOnExit, true);
+      this.listenForEditing();
       this.canvas.elements.canvas.addEventListener('attachment-html-select', (event) => {
         finishOnExit(event);
         const object = this.canvas.targetObject(event.target);
@@ -266,7 +291,7 @@
     }
 
     buttons(object) {
-      if (!this.canvas.canEditObject(object) || object.reference || object.container) return [];
+      if (!this.canvas.canEditObject(object) || object.reference) return [];
       if (object.attachment?.reference) return [button('更换引用', () => this.choose(object.id)),
         button('解除引用', () => this.detach(object.id))];
       return object.attachment
@@ -274,8 +299,71 @@
         : [button('装载', () => this.choose(object.id))];
     }
 
-    onDoubleClick(object) {
-      if (object.attachment?.kind === 'markdown') this.startInline(object.id);
+    isEditableText(object) {
+      return object?.attachment?.kind==='markdown' || NoteDocuments.isSource(object?.attachment?.kind);
+    }
+
+    listenForEditing() {
+      const c=this.canvas,root=c.elements.canvas;
+      let press,first,handled;
+      const close=(before,e)=>before && performance.now()-before.time<550 &&
+        Math.hypot(before.x-e.clientX,before.y-e.clientY)<5;
+      const allowed=e=>e.button===0 && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey &&
+        !c.space && !c.selectionKey?.shifted && !c.timeline.interactive && ['normal','draw'].includes(c.mode);
+      // Store the frame on pointerdown. A resize handle captures its pointer
+      // on the canvas, so the later click target can look like empty space.
+      root.addEventListener('pointerdown',e=>{
+        press=null;handled=null;
+        if(!allowed(e)||e.target.closest('input,textarea,[contenteditable]')){first=null;return;}
+        const handle=e.target.closest('[data-resize-object]');
+        let o=handle?c.getObject(handle.dataset.resizeObject):c.targetObject(e.target);
+        const repeat=close(first,e)&&first.note===c.noteToken;
+        if(repeat && (!o || o.id===first.id))o=c.getObject(first.id);
+        if(!this.isEditableText(o) || this.inline?.id===o.id || !c.canEditObject(o) ||
+           (!repeat && !handle && e.target.closest('button,a'))){first=null;return;}
+        press={id:o.id,note:c.noteToken,x:e.clientX,y:e.clientY,time:performance.now()};
+      },true);
+      root.addEventListener('pointercancel',()=>{first=press=null;},true);
+      root.addEventListener('click',e=>{
+        const current=press;press=null;
+        if(!current || !close(current,e) || !allowed(e)){first=null;return;}
+        if(!close(first,e)||first.id!==current.id||first.note!==current.note){first=current;return;}
+        // Selection may have mounted an action button directly under the
+        // stationary pointer. Complete the gesture before that button fires.
+        const object=c.getObject(first.id);
+        handled=current;first=null;
+        e.preventDefault();e.stopImmediatePropagation();
+        c.suppressClick=false;
+        this.onDoubleClick(object,e);
+      },true);
+      root.addEventListener('dblclick',e=>{
+        if(close(handled,e)){
+          e.preventDefault();e.stopImmediatePropagation();handled=null;
+        }
+        first=null;
+      },true);
+    }
+
+    editPosition(object,event) {
+      const c=this.canvas;
+      const content=c.items.get(object.id)?.querySelector('.frame-content');
+      const frame=content&&this.frames.get(content);
+      const draft=this.markdownDrafts.get(this.markdownKey(object.attachment));
+      if(!frame||!draft||!event||!(event.clientX||event.clientY))return;
+      const inert=content.inert, root=c.elements.canvas;
+      root.classList.add('locate-attachment');
+      content.inert=false;
+      try {
+        return NoteDocuments.readPosition(frame.preview,{x:event.clientX,y:event.clientY},draft.text);
+      }finally{
+        content.inert=inert;
+        root.classList.remove('locate-attachment');
+      }
+    }
+
+    onDoubleClick(object,event) {
+      if (!object) return;
+      if (this.isEditableText(object)) this.startInline(object.id,this.editPosition(object,event));
       if (object.attachment?.kind === 'html' && this.canvas.references?.notes.has(object.id)) this.preview(object);
     }
 
@@ -357,7 +445,8 @@
     }
 
     renderMarkdown(text, attachment) {
-      return markdown(text, (alt, reference) => {
+      if (NoteDocuments.isSource(attachment.kind)) return NoteDocuments.render(text,attachment);
+      return NoteDocuments.markdown(text,(prepared,original) => markdown(prepared, (alt, reference) => {
         const image = element('img', 'markdown-image');
         image.alt = alt || 'Markdown 图片';
         image.draggable = false;
@@ -370,7 +459,7 @@
           .then((data) => { image.src = data.dataUrl; })
           .catch((error) => { image.title = error.message; });
         return image;
-      });
+      },original));
     }
 
     markdownKey(attachment) {
@@ -381,6 +470,7 @@
       const text = normalizeMarkdownText(data.text);
       const lineEnding = data.text.match(/\r\n|\r|\n/)?.[0] ?? '\n';
       const source = this.markdownHistory.seed(draft ?? {}, attachment, data, text, lineEnding);
+      source.encoding = data.encoding;
       this.markdownDrafts.set(this.markdownKey(attachment), source);
       this.markdownHistory.ask(source);
       return source;
@@ -388,7 +478,7 @@
 
     deletedMarkdown(draft) {
       if (!draft.attachment.managed || !this.canvas.assets || !this.options.path()) return false;
-      return !this.canvas.assets.list().some(file => file.kind === 'markdown' &&
+      return !this.canvas.assets.list().some(file => file.kind === draft.attachment.kind &&
         (file.assetId && draft.attachment.assetId ? file.assetId === draft.attachment.assetId
           : this.markdownKey(file) === this.markdownKey(draft.attachment)));
     }
@@ -398,7 +488,7 @@
       target.style.setProperty('--markdown-font-size', `${(window.NoteTypography?.size(object) ?? 14) / scale}px`);
     }
 
-    async startInline(id) {
+    async startInline(id,position) {
       const object = this.editable(id);
       const key = this.markdownKey(object?.attachment);
       if (!key) return;
@@ -417,7 +507,7 @@
       this.canvas.renderWorld();
       try {
         if (loading) {
-          const data = await this.request(object.attachment, 1000, 0, true);
+          const data = object.attachment.kind === 'html' ? await this.callHost('readSource',{attachment:object.attachment}) : await this.request(object.attachment, 1000, 0, true);
           if (this.inline !== session) return;
           const liveAttachment = this.find(id)?.attachment;
           if (this.markdownKey(liveAttachment) !== session.key) {
@@ -433,6 +523,7 @@
         session.loading = false;
         this.canvas.renderWorld();
         session.editor?.focus({ preventScroll: true });
+        if(session.editor && position) NoteDocuments.placeCaret(session.editor,position);
       } catch (error) {
         if (this.inline !== session) return;
         this.finishInline();
@@ -451,7 +542,13 @@
     finishInline(render = true) {
       if (!this.inline) return;
       const draft = this.markdownDrafts.get(this.inline.key);
-      if (draft && this.inline.editor) this.markdownHistory.finish(this.inline.editor, draft);
+      if (draft && this.inline.editor) {
+        const {editor,frame}=this.inline;
+        if(frame && editor.isConnected && editor.clientHeight && draft.attachment.kind!=='html')
+          frame.resumePreview=NoteDocuments.readCaret(editor);
+        this.markdownHistory.finish(editor, draft);
+      }
+      this.inline.frame?.preview?.parentElement?.classList.remove('inline-expanded');
       this.inline = null;
       if (render) this.canvas.renderWorld();
     }
@@ -491,7 +588,7 @@
     confirmDrafts(drafts, closing = false) {
       const choice = new Promise((resolve) => {
         let proceed = false;
-        const ui = dialog('未保存的 Markdown');
+        const ui = dialog(drafts.every(d=>d.attachment.kind==='markdown')?'未保存的 Markdown':'未保存的文本附件');
         ui.box.id = 'markdown-drafts-dialog';
         const list = element('ul', 'markdown-draft-files');
         for (const draft of drafts) list.append(element('li', '', draft.attachment.name +
@@ -551,17 +648,18 @@
       if (draft.pasting) return draft.pasting.then(() => this.writeMarkdown(draft));
       if (draft.saving) return draft.saving;
       if (draft.text === draft.savedText) return Promise.resolve();
-      if (this.deletedMarkdown(draft)) return Promise.reject(new Error('请撤销删除，恢复 Markdown 文件后再保存草稿。'));
+      if (this.deletedMarkdown(draft)) return Promise.reject(new Error('请撤销删除，恢复附件后再保存草稿。'));
       draft.passive = false;
       draft.lastType = '';
       this.markdownHistory.flush();
       const savedFrom = draft.revision;
       const text = draft.text.replace(/\n/g, draft.lineEnding);
       draft.error = '';
-      draft.saving = this.callHost('saveMarkdown', { attachment: draft.attachment, text, revision: draft.revision }).then((result) => {
+      draft.saving = this.callHost(draft.attachment.kind==='markdown'?'saveMarkdown':'saveSource', { attachment: draft.attachment, text, revision: draft.revision }).then((result) => {
         draft.revision = result.revision;
         draft.savedText = normalizeMarkdownText(result.text);
         draft.didSave = true;
+        this.cache.clear();
         this.markdownHistory.publish(draft, savedFrom);
       }).catch((error) => {
         draft.error = error.message;
@@ -605,7 +703,7 @@
 
     mountInline(frame, draft) {
       const editor = element('textarea', 'markdown-inline-editor');
-      editor.setAttribute('aria-label', 'Markdown 源码');
+      editor.setAttribute('aria-label', draft.attachment.kind==='markdown'?'Markdown 源码':'编辑源码 '+draft.attachment.name);
       editor.spellcheck = false;
       editor.value = draft.text;
       editor.addEventListener('input', (event) => {
@@ -614,15 +712,15 @@
         draft.didSave = false;
         this.showMarkdownStatus(frame, draft, true);
       });
-      editor.addEventListener('paste', (event) => this.pasteMarkdown(event, draft));
+      if (draft.attachment.kind==='markdown') editor.addEventListener('paste', (event) => this.pasteMarkdown(event, draft));
       editor.addEventListener('keydown', (event) => {
-        if (event.isComposing) return;
+        if (event.isComposing || draft.composing) return;
         if (event.ctrlKey && event.key.toLowerCase() === 's') {
           event.preventDefault();
           event.stopPropagation();
           this.captureInline();
           this.writeMarkdown(draft).catch((error) => this.report(error));
-        } else if (event.key === 'Escape') {
+        } else if (event.key === 'Escape' || (event.ctrlKey && event.key === 'Enter')) {
           event.preventDefault();
           event.stopPropagation();
           this.finishInline();
@@ -631,13 +729,39 @@
       });
       frame.preview.classList.add('markdown-editor-open');
       frame.preview.replaceChildren(editor);
+      NoteDocuments.editorTools(editor,draft);
       frame.editor = this.inline.editor = editor;
+      this.inline.frame=frame;
+      this.layoutInline();
       frame.renderedMarkdown = undefined;
       this.markdownHistory.listen(editor, draft);
       if (this.inline.restoreFocus) {
         this.inline.restoreFocus = false;
         editor.focus({ preventScroll: true });
       }
+    }
+
+    // Change only the presentation of the existing frame. Its coordinates,
+    // dimensions, connector endpoints and container bounds remain untouched.
+    layoutInline(){
+      const body=this.inline?.frame?.preview?.parentElement;
+      if(!body?.isConnected)return;
+      const item=body.parentElement, c=this.canvas;
+      const bounds=c.elements.canvas.getBoundingClientRect(), b=item.getBoundingClientRect();
+      const zoom=c.viewport.zoom;
+      const scale=zoom*(c.getObject(this.inline.id)?.displayScale||1);
+      const expand=b.width<320||b.height<172||b.width/scale<265||b.height/scale<132||
+        scale<.68||b.top<bounds.top||b.left<bounds.left||b.bottom>bounds.bottom||b.right>bounds.right;
+      body.classList.toggle('inline-expanded',expand);
+      if(!expand)return;
+      const w=Math.max(40,Math.min(bounds.width-18,Math.max(b.width,455)));
+      const h=Math.max(40,Math.min(bounds.height-18,Math.max(b.height,254)));
+      const x=Math.max(bounds.left+9,Math.min(b.left+(b.width-w)/2,bounds.right-9-w));
+      const y=Math.max(bounds.top+9,Math.min(b.top+(b.height-h)/2,bounds.bottom-9-h));
+      for(const [key,value] of Object.entries({x:(x-b.left)/zoom,y:(y-b.top)/zoom,w,h})){
+        body.style.setProperty('--edit-'+key,value+'px');
+      }
+      body.style.setProperty('--edit-scale',1/zoom);
     }
 
     showMarkdownStatus(frame, draft, editing) {
@@ -662,7 +786,7 @@
         if (!frame.markdownControls) {
           frame.markdownStatus = element('span', 'frame-markdown-status');
           frame.markdownStatus.setAttribute('role', 'status');
-          frame.saveMarkdown = button('保存 Markdown', () => {
+          frame.saveMarkdown = button(object.attachment.kind==='markdown'?'保存 Markdown':'保存文件', () => {
             if (!this.editable(object.id)) return;
             this.captureInline();
             this.writeMarkdown(draft).catch((error) => this.report(error));
@@ -674,11 +798,21 @@
         frame.saveMarkdown.hidden = !editable;
         this.showMarkdownStatus(frame, draft, editing);
         if (editing && !frame.editor) this.mountInline(frame, draft);
-        else if (!editing && frame.renderedMarkdown !== draft.text) {
+        else if(editing)this.layoutInline();
+        else if (!editing && (frame.renderedMarkdown !== draft.text || (object.attachment.kind==='html' && draft.revision!==frame.webRevision))) {
+          content.classList.remove('inline-expanded');
           frame.preview.classList.remove('markdown-editor-open');
-          frame.preview.replaceChildren(this.renderMarkdown(draft.text, object.attachment));
+          if(object.attachment.kind==='html') {
+            // Preview the last saved HTML, never execute an unsaved source draft.
+            if(frame.editor || frame.webRevision && frame.webRevision!==draft.revision) this.populate(frame.preview,object,650,true);
+            frame.webRevision=draft.revision;
+          } else frame.preview.replaceChildren(this.renderMarkdown(draft.text, object.attachment));
           frame.editor = null;
           frame.renderedMarkdown = draft.text;
+          if(frame.resumePreview){
+            NoteDocuments.restorePosition(frame.preview,frame.resumePreview);
+            frame.resumePreview=null;
+          }
         }
       }
       return (selected || !editable) && !editing;
@@ -707,12 +841,18 @@
         const scroll = previous?.assetKey === assetKey ? previous.preview.scrollTop : 0;
         this.populate(preview, object, 650).then(() => { if (preview.isConnected) preview.scrollTop = scroll; });
       }
-      const wantsActions = attachment.kind === 'markdown' ? this.hydrateMarkdown(content, frame, object, selected)
+      if (attachment.kind==='html') window.NoteHtmlPreview.sync(frame.preview);
+      const wantsActions = this.markdownKey(attachment) ? this.hydrateMarkdown(content, frame, object, selected)
         : selected || !this.canvas.canEditObject(object);
       const showActions = wantsActions && !content.inert;
       if (showActions && !frame.actions) {
         const actions = element('div', 'frame-attachment-actions');
-        if (attachment.kind === 'html') actions.append(this.htmlBack(frame.preview));
+        if (attachment.kind === 'html') {
+          const source=button('源码',()=>this.startInline(object.id));
+          frame.preview.htmlSource=source;
+          source.hidden=!frame.preview.querySelector('.attachment-html-frame')||!this.canvas.canEditObject(object);
+          actions.append(this.htmlBack(frame.preview),window.NoteHtmlPreview.options(frame.preview,this,object.id),source);
+        }
         actions.append(button('预览', () => this.preview(this.find(object.id))), button('跳转', () => this.command(attachment, false, frame.preview)),
           button('打开文件夹', () => this.command(attachment, true)));
         content.prepend(actions);
@@ -729,15 +869,19 @@
       try {
         const data = await this.request(attachment, width, 0, fresh);
         if (!target.isConnected || target.classList.contains('markdown-editor-open')) return;
-        if (data.kind === 'markdown' && !this.markdownDrafts.has(this.markdownKey(attachment))) {
+        if ((data.kind === 'markdown'||NoteDocuments.isSource(data.kind)) && !this.markdownDrafts.has(this.markdownKey(attachment))) {
           this.seedDraft({ passive: true }, attachment, data);
         }
         if (data.kind === 'note') this.canvas.references.renderNote(target, object, data);
         else this.render(target, attachment, data, width);
+        // The first selection repaint must not replace the DOM between clicks.
+        const frame=this.frames.get(target.parentElement);
+        if(frame?.preview===target && this.isEditableText(object))
+          frame.renderedMarkdown=this.markdownDrafts.get(this.markdownKey(attachment))?.text;
       } catch (error) {
         if (!target.isConnected || target.classList.contains('markdown-editor-open')) return;
         const draft = this.markdownDrafts.get(this.markdownKey(attachment));
-        if (draft) {
+        if (draft && attachment.kind!=='html') {
           target.replaceChildren(this.renderMarkdown(draft.text, attachment));
           return;
         }
@@ -754,14 +898,14 @@
         image.src = data.dataUrl;
         image.draggable = false;
         target.append(image);
-      } else if (data.kind === 'markdown') {
+      } else if (data.kind === 'xmind') target.append(NoteDocuments.outline(data));
+      else if (data.kind === 'markdown' || NoteDocuments.isSource(data.kind)) {
         const draft = this.markdownDrafts.get(this.markdownKey(attachment));
         target.append(this.renderMarkdown(draft?.text ?? data.text, attachment));
       } else if (data.kind === 'html') {
-        const page = element('iframe', 'attachment-html-frame');
-        page.title = attachment.name;
-        page.setAttribute('sandbox', 'allow-scripts');
-        window.NoteHtmlPreview.mount(target, page, data.url, this);
+        window.NoteHtmlPreview.mount(target, data.url, this, attachment);
+        if (target.htmlSource) target.htmlSource.hidden=!this.canvas.canEditObject(this.find(target.dataset.previewId));
+        target.htmlOptions?.update();
       } else if (data.kind === 'docx') {
         const body = element('article', 'docx-rendered');
         body.innerHTML = data.html;

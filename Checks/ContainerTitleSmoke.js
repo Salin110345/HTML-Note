@@ -88,6 +88,11 @@
     check(JSON.stringify(c.note) === saved && !c.undoStack.length,'Cancelled drag changed note or undo history');
     drag('.container-edge[data-edge=se]',410,280);
     near(bar().height,48,'Resizing must not overwrite a manual height');
+    const originalWidth=sheet().width;
+    frame().dispatchEvent(new WheelEvent('wheel',{altKey:true,deltaY:-120,bubbles:true,cancelable:true}));
+    near(sheet().width,originalWidth,'Unselected sheet changed on Alt wheel');
+    c.selectObject(obj('host'),false); c.renderWorld();
+    c.scaling.descendants.checked=true;
     frame().dispatchEvent(new WheelEvent('wheel',{altKey:true,deltaY:-120,bubbles:true,cancelable:true}));
     check(sheet().width>820,'Alt wheel did not scale the sheet');
     near(bar().height,48,'Manual height changed on Alt wheel');

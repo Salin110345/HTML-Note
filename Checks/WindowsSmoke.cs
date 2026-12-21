@@ -34,7 +34,7 @@ internal static class WindowsSmoke
         string directory = args[1];
         var extensionCases = new Dictionary<string, string> {
             { "scaling", "Scaling" }, { "scale-grid", "ScaleGrid" }, { "scale-focus", "ScaleFocus" },
-            { "container-title", "ContainerTitle" },
+            { "container-title", "ContainerTitle" }, { "selection-actions", "SelectionActions" },
             { "adaptive-line", "AdaptiveLine" },
             { "interaction", "Interaction" }, { "fill", "Fill" }, { "brush", "Brush" }, { "sheet15", "Sheet15" },
             { "coverage", "Coverage" }, { "surface", "Surface" },
@@ -69,6 +69,14 @@ internal static class WindowsSmoke
                 Environment.ExitCode = 1;
             }
             return;
+        }
+        if (scenario=="python-inline") {
+            path=Path.Combine(directory,"Python 装载.html");
+            NoteFiles.SaveNew(path,NoteFiles.Get(NoteFiles.Create(),"note"),directory);
+        }
+        if (scenario=="review") {
+            path=Path.Combine(directory,"review A.html");
+            NoteFiles.SaveNew(path,NoteFiles.Get(NoteFiles.Create(),"note"),directory);
         }
         if (scenario == "note-rename") path = CreateRenameFixture(directory);
         if (scenario == "discard-tabs")
@@ -145,6 +153,8 @@ internal static class WindowsSmoke
                     await CheckSaveAs(view, path, directory);
                     await CaptureIfRequested(view);
                 }
+                else if(scenario=="python-inline")await PythonScenario(view,path,directory);
+                else if(scenario=="review")await ReviewScenario(host,view,path,directory);
                 else if (scenario == "reopen")
                 {
                     await Wait(view, "document.querySelector('.text-object')?.textContent.includes(" + NoteFiles.Json.Serialize(EditText) + ")");
@@ -288,6 +298,112 @@ internal static class WindowsSmoke
         else host.OpenPath(Path.GetFullPath(path));
         timer.Start();
         Application.Run(host);
+    }
+
+    private static async Task PythonScenario(WebView2 view,string path,string directory)
+    {
+        await Wait(view,"documentData?.path && canvas.layer && attachments");
+        string source = Path.Combine(directory,"编辑样例.py");
+        const string initial = "# 局部样例\r\nvalue = 1\r\n";
+        File.WriteAllText(source,initial,new System.Text.UTF8Encoding(false));
+        var frame = NoteFiles.Obj("id","py","type","rectangle","x",72,"y",90,"width",346,"height",162,
+            "attachment",NoteFiles.Obj("kind","code","name",Path.GetFileName(source),"ref",source,"mode","direct","managed",false));
+        await view.ExecuteScriptAsync("canvas.editState(()=>canvas.layer.objects.push("+NoteFiles.Json.Serialize(frame)+")); saveDocument();");
+        await Wait(view,"!saving && !hasChanges() && document.querySelector('.attachment-preview .source-line')");
+        var note = File.ReadAllText(path);
+        await view.ExecuteScriptAsync("openDocument("+NoteFiles.Json.Serialize(NoteFiles.Read(path))+")");
+        await Wait(view,"document.querySelector('.attachment-preview .source-line')?.textContent.includes('样例')");
+        view.Focus();
+        await Task.Delay(160);
+        var pos = NoteFiles.Json.Deserialize<int[]>(await view.ExecuteScriptAsync(@"(()=>{
+           const r=document.querySelector('.attachment-preview .source-line').getBoundingClientRect();
+           return [Math.round(r.left+35),Math.round(r.top+r.height/2)];
+        })()"));
+        await MouseInput(view,"mouseMoved",pos[0],pos[1],pressed:false);
+        for(int i=1;i<=2;i++){
+            await MouseInput(view,"mousePressed",pos[0],pos[1],i);
+            await MouseInput(view,"mouseReleased",pos[0],pos[1],i);
+            await Task.Delay(35);
+        }
+        await Wait(view,"!!attachments.inline?.editor && document.activeElement===attachments.inline.editor");
+        await view.ExecuteScriptAsync("const pyInput=attachments.inline.editor; const pyIndex=pyInput.value.lastIndexOf('1');pyInput.setSelectionRange(pyIndex,pyIndex+1)");
+        await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.insertText",NoteFiles.Json.Serialize(new {text="73"}));
+        await Wait(view,"attachments.hasDrafts() && pyInput.value.includes('value = 73')");
+        if (File.ReadAllText(source)!=initial)throw new Exception("Overwrote Python without explicit save");
+        foreach(var type in new[]{"rawKeyDown","keyUp"})
+            await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",NoteFiles.Json.Serialize(new {
+                type=type,key="s",code="KeyS",modifiers=2,windowsVirtualKeyCode=83 }));
+        await Wait(view,"!attachments.hasDrafts() && pending.size===0");
+        if(File.ReadAllText(source)!=initial.Replace("1","73") || File.ReadAllText(path)!=note)
+            throw new Exception("Python writeback changed line endings or HTML");
+        Console.WriteLine("PASS Python direct mount, reopen, physical double-click, real input and Ctrl+S write back only the .py file, preserving CRLF.");
+    }
+
+    private static async Task ReviewScenario(HtmlNotes.WindowHost host,WebView2 view,string path,string directory)
+    {
+        await Wait(view,"documentData?.path && canvas.review && canvas.comments");
+        var root=Path.Combine(directory,"批注模拟目录");
+        Directory.CreateDirectory(root);
+        var remote=Path.Combine(root,"review B.html");
+        var stamp="2026-12-16T17:25:24.210Z";
+        var rect=NoteFiles.Obj("x",50,"y",180,"width",220,"height",90);
+        var payload=NoteFiles.Obj("id","test-2","text","此处为何要乘两次？","origin","ai","checked",false,"resolved",false,"replies",new object[0],
+            "created",stamp,"updated",stamp,"anchor",NoteFiles.Obj("kind","canvas","rect",rect),"dx",270,"dy",0,"width",210,"height",80,"fontSize",18,"strokeWidth",1.6,"lastBounds",rect);
+        var note=(Dictionary<string,object>)NoteFiles.Get(NoteFiles.Create(),"note");
+        var page=(Dictionary<string,object>)((IList)NoteFiles.Get(note,"pages"))[0];
+        var layer=(Dictionary<string,object>)((IList)NoteFiles.Get(page,"layers"))[0];
+        layer["comments"]=new[]{payload};
+        NoteFiles.SaveNew(remote,note,directory);
+        File.WriteAllText(Path.Combine(root,"普通网页.html"),"<!doctype html><p>Hello</p>");
+        var old=File.ReadAllText(remote);
+        var source=File.ReadAllText(path);
+        await view.ExecuteScriptAsync(@"(() => {
+            localStorage.setItem('htmlnotes:review:scope:v1',JSON.stringify({roots:["+NoteFiles.Json.Serialize(root)+@"],recent:false,files:false}));
+            openDocument({...documentData,note:"+NoteFiles.Json.Serialize(note)+@"});
+            $('toggle-review').click();canvas.review.refresh();
+        })()");
+        await Wait(view, "canvas.review.rows?.length===1 && document.querySelectorAll('.review-hit').length===1 && !canvas.review.scope");
+        await view.ExecuteScriptAsync("canvas.review.act(canvas.review.rows.find(v=>v.comment.id==='test-2'),'check')");
+        if(host.Workspace.TabContents.Count()!=1)throw new Exception("Review must not open other notes");
+        var target=view;
+        await Wait(target,"canvas.comments.find('test-2')?.comment.checked ===true&&hasChanges()");
+        if(File.ReadAllText(remote)!=old||File.ReadAllText(path)!=source)throw new Exception("Review wrote to disk before save");
+        await target.ExecuteScriptAsync("canvas.history()");
+        await Wait(target,"!canvas.comments.find('test-2').comment.checked");
+        await target.ExecuteScriptAsync(@"(()=>{
+          canvas.history(true);
+          const o=canvas.getObject('test-2');
+          if(!o?.commentId)throw Error('legacy comment has no shape');
+          canvas.editState(()=>{
+            o.fill='#faebd7';o.width=267;o.x+=17;
+            canvas.layer.objects.push({...geometry.drawLine('arrow',{x:560,y:415},geometry.center(o)),
+              id:'review-arrow',text:'外部关系',stroke:'#065a52'});
+            canvas.comments.find(o.id).comment.replies.push({text:'保留原文',created:new Date().toISOString(),origin:'user'});
+          });
+          canvas.richCommand(o,'bold',true);
+          saveDocument();
+        })()");
+        await Wait(target,"!saving && !hasChanges() && canvas.comments.find('test-2').comment.checked");
+        if(File.ReadAllText(path)==source||File.ReadAllText(remote)!=old)throw new Exception("Wrong note saved");
+        var reopened=NoteFiles.Json.Serialize(NoteFiles.Read(path));
+        if(!reopened.Contains("\"checked\":true"))throw new Exception("Missing persisted check");
+        await target.ExecuteScriptAsync("openDocument("+reopened+")");
+        await Wait(target,@"(()=>{
+          const o=canvas.getObject('test-2'),e=canvas.comments.find('test-2');
+          return !hasChanges() && e.comment.checked && e.comment.replies[0].text==='保留原文' &&
+            canvas.objects.filter(x=>x.commentId==='test-2').length===1 &&
+            o.fill==='#faebd7' && o.richText?.defaults.bold && o.width===267 && Math.abs(o.x-337)<0.05 &&
+            canvas.getObject('review-arrow').end.objectId===o.id && canvas.items.has('review-arrow');
+        })()");
+        await target.ExecuteScriptAsync("canvas.comments.display('hidden')");
+        await Wait(target,"!canvas.items.has('test-2') && !canvas.items.has('review-arrow') && !hasChanges()");
+        await target.ExecuteScriptAsync("canvas.comments.display('full')");
+        await Wait(target,"canvas.items.has('test-2') && canvas.items.has('review-arrow') && !hasChanges()");
+        Console.WriteLine("PASS legacy comment, native rich text, moved position, reply and connector restored from saved HTML.");
+        await Wait(target,"canvas.review.rows?.some(x=>x.comment.id==='test-2')");
+        await target.ExecuteScriptAsync("canvas.review.begin()");
+        await Wait(target,"canvas.review.session?.keys.length===1");
+        Console.WriteLine("PASS review: current note only, persisted old scan scope ignored, no implicit save, undo/redo, independent check status and re-open.");
     }
 
     private static async Task CheckDpi(WebView2 view)
@@ -731,9 +847,9 @@ internal static class WindowsSmoke
         string markdown = Path.Combine(directory, "拖放资料.md");
         string image = Path.Combine(directory, "拖放图片.png");
         string html = Path.Combine(directory, "拖放网页.htm");
-        string unsupported = Path.Combine(directory, "不支持的格式.txt");
+        string unsupported = Path.Combine(directory, "不支持的格式.dat");
         File.WriteAllText(markdown, "# 原始拖放资料");
-        File.WriteAllText(unsupported, "This file is not an attachment type.");
+        File.WriteAllBytes(unsupported, new byte[]{0,1,2,3});
         File.WriteAllText(html, "<!doctype html><meta charset='utf-8'><p id='frame-drop-ready'>Drop on this page</p>");
         using (var bitmap = new System.Drawing.Bitmap(20, 12))
             bitmap.Save(image, System.Drawing.Imaging.ImageFormat.Png);
@@ -767,9 +883,8 @@ internal static class WindowsSmoke
             !File.Exists(Path.Combine(directory, imageRef))) throw new Exception("Dropped files did not use the existing reference and image-copy rules.");
 
         var child = await WaitForPreviewFrame(frames, "document.readyState === 'complete' && Boolean(document.getElementById('frame-drop-ready'))");
-        // Undo/redo replaces the frame. Check the new surface has received a
-        // pointer before asking WebView2 to dispatch the OS file drag into it.
-        await child.ExecuteScriptAsync("window.addEventListener('pointermove', () => { document.body.dataset.hit = 'yes'; }, {once:true})");
+        // Before explicit activation, drops and drag gestures stay on the parent canvas.
+        await view.ExecuteScriptAsync("document.querySelector('#canvas .attachment-preview-html').addEventListener('pointermove', () => { document.body.dataset.hit = 'yes'; }, {once:true})");
         await child.ExecuteScriptAsync("window.addEventListener('drop', () => { document.body.dataset.sawDrop = 'yes'; });");
         point = NoteFiles.Json.Deserialize<int[]>(await view.ExecuteScriptAsync(@"(() => {
             const rect = document.querySelector('#canvas iframe.attachment-html-frame').getBoundingClientRect();
@@ -777,10 +892,10 @@ internal static class WindowsSmoke
         })()"));
         for (int attempt = 0; attempt < 15; attempt++) {
             await MouseInput(view, "mouseMoved", point[0] + (attempt % 2), point[1], pressed: false);
-            if (await child.ExecuteScriptAsync("document.body.dataset.hit === 'yes'") == "true") break;
+            if (await view.ExecuteScriptAsync("document.body.dataset.hit === 'yes'") == "true") break;
             await Task.Delay(40);
         }
-        if (await child.ExecuteScriptAsync("document.body.dataset.hit === 'yes'") != "true")
+        if (await view.ExecuteScriptAsync("document.body.dataset.hit === 'yes'") != "true")
             throw new Exception("The restored HTML preview did not receive the pointer.");
         await DropFiles(view, point, markdown);
         await Wait(view, "canvas.page.layers.length === 3 && canvas.layer.objects[0]?.attachment?.kind === 'markdown'");
@@ -790,7 +905,8 @@ internal static class WindowsSmoke
 
         const string previewPoint = @"(() => {
             const rect = document.querySelector('#canvas iframe.attachment-html-frame').getBoundingClientRect();
-            return [Math.round(rect.left + 28), Math.round(rect.top + 28)];
+            // Stay clear of the selected frame's floating action bar.
+            return [Math.round(rect.left + 28), Math.round(rect.top + Math.min(66,rect.height*.39))];
         })()";
         point = NoteFiles.Json.Deserialize<int[]>(await view.ExecuteScriptAsync(previewPoint));
         await MouseInput(view, "mouseMoved", point[0], point[1], pressed: false, modifiers: 2);
@@ -808,7 +924,7 @@ internal static class WindowsSmoke
             canvas.page.layers[1].objects.every(({x, y}, i) => Math.abs(x - previewLayerBefore[i].x - 34) < 2 && Math.abs(y - previewLayerBefore[i].y - 19) < 2)");
         await MouseInput(view, "mouseReleased", point[0] + 34, point[1] + 19, modifiers: 2);
         await Wait(view, "canvas.undoStack.length === previewUndo + 1");
-        Console.WriteLine("PASS Ctrl-click and Ctrl drag from inside an interactive HTML preview reach its canvas layer.");
+        Console.WriteLine("PASS Ctrl-click and Ctrl drag from inside an inactive HTML preview reach its canvas layer.");
     }
 
     private static async Task DropFiles(WebView2 view, int[] point, params string[] paths)
@@ -1195,7 +1311,7 @@ internal static class WindowsSmoke
         var frames = new List<CoreWebView2Frame>();
         view.CoreWebView2.FrameCreated += delegate(object sender, CoreWebView2FrameCreatedEventArgs args) { frames.Add(args.Frame); };
         await view.ExecuteScriptAsync(@"(async () => {
-          const frame = { id: 'html-fixture', type: 'rectangle', x: 82, y: 70, width: 290, height: 210 };
+          const frame = { id: 'html-fixture', htmlMode:'restricted', type: 'rectangle', x: 82, y: 70, width: 290, height: 210 };
           canvas.editState(() => canvas.layer.objects.push(frame));
           const attachment = await callHost('attachFile', { source: " + NoteFiles.Json.Serialize(source) + @" });
           if (attachment.kind !== 'html') throw new Error('Unexpected attachment kind');
@@ -1222,6 +1338,12 @@ internal static class WindowsSmoke
         int y = Convert.ToInt32(point["y"]);
         ((Form)view.TopLevelControl).Activate();
         view.Focus();
+        // The first explicit click hands input to the web frame, preserving the restricted session.
+        await Wait(view, "document.querySelector('#canvas iframe.attachment-html-frame').inert");
+        await MouseInput(view, "mouseMoved", x, y, pressed: false);
+        await MouseInput(view, "mousePressed", x, y);
+        await MouseInput(view, "mouseReleased", x, y);
+        await Wait(view,"document.querySelector('#canvas iframe.attachment-html-frame').classList.contains('html-active')");
         // The out-of-process iframe may need a compositor hit-test after the hidden smoke window is activated.
         for (int attempt = 0; attempt < 5 && await frame.ExecuteScriptAsync("scrollY > 0") != "true"; attempt++)
         {

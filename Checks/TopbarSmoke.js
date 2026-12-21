@@ -18,7 +18,7 @@
 
   function controlBounds() {
     const rows = [...bar.querySelectorAll('.app-identity, #document-name:not([hidden]), #rename-note-input, #document-state, .document-actions button')].map(bounds);
-    require(rows.length === 11 && bar.querySelector('#show-note-folder')?.title === '打开所在文件夹',
+    require(rows.length === 12 && bar.querySelector('#toggle-review') && bar.querySelector('#show-note-folder')?.title === '打开所在文件夹',
       'File bar missing a control or the note folder action');
     require(rows.every((item) => item.height > 0), 'A file operation control lacks its row height');
     require(rows.every((item) => near(item.height, rows[0].height)), 'File operation controls have different heights');

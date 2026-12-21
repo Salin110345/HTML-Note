@@ -57,6 +57,27 @@ internal static partial class NoteFiles
         return fullPath;
     }
 
+    // Directory scans inspect only the file signature. They must not execute,
+    // decode attachments, or initiate recovery for every note they encounter.
+    internal static bool HasNoteHeader(string path)
+    {
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var reader = new StreamReader(stream, Utf8, true))
+        {
+            var buffer = new char[4096];
+            var count = reader.ReadBlock(buffer, 0, buffer.Length);
+            return HasMarker(new string(buffer, 0, count));
+        }
+    }
+
+    private static bool HasMarker(string prefix)
+    {
+        var header = prefix.TrimStart();
+        const string doctype = "<!doctype html>";
+        if (header.StartsWith(doctype, StringComparison.OrdinalIgnoreCase)) header = header.Substring(doctype.Length).TrimStart();
+        return header.StartsWith(Marker, StringComparison.Ordinal);
+    }
+
     internal static Dictionary<string, object> Read(string path)
     {
         var fullPath = Path.GetFullPath(path);
@@ -66,10 +87,7 @@ internal static partial class NoteFiles
             var buffer = new char[4096];
             var count = reader.ReadBlock(buffer, 0, buffer.Length);
             var prefix = new string(buffer, 0, count);
-            var header = prefix.TrimStart();
-            const string doctype = "<!doctype html>";
-            if (header.StartsWith(doctype, StringComparison.OrdinalIgnoreCase)) header = header.Substring(doctype.Length).TrimStart();
-            if (!header.StartsWith(Marker, StringComparison.Ordinal)) return null;
+            if (!HasMarker(prefix)) return null;
             html = prefix + reader.ReadToEnd();
         }
         var start = html.IndexOf(DataStart, StringComparison.Ordinal);

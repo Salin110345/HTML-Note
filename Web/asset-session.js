@@ -49,7 +49,7 @@
         const previous = this.failure?.previous ?? before;
         const map = arr => arr.map(a => this.rebase(a));
         try {
-          const removed = previous.filter(a => a.kind === 'markdown' && !next.some(b => b.ref === a.ref));
+          const removed = previous.filter(a => this.files.markdownKey(a) && !next.some(b => b.ref === a.ref));
           if (removed.length) await this.files.waitForFileWrites();
           const result = await this.call('syncAssets', { before: map(previous), after: map(next) });
           this.failure = null;

@@ -13,6 +13,7 @@ window.NoteMarkdownHistory = (() => {
     if (draft.selection) editor.setSelectionRange(...draft.selection);
     editor.scrollTop = draft.scroll || 0;
     editor.scrollLeft = draft.scrollLeft || 0;
+    editor.refreshSource?.();
   };
   function snapshot(draft) {
     const { version, recent, text, savedText, revision, lineEnding, undo, redo, selection, scroll, scrollLeft } = draft;
@@ -67,7 +68,7 @@ window.NoteMarkdownHistory = (() => {
   // same Windows file. The native resolved path is authoritative between tabs.
   const canonical = path => path.replaceAll('/', '\\').toLowerCase();
   function fileKey(attachment, notePath) {
-    if (attachment?.kind !== 'markdown' || !attachment.ref) return;
+    if (!['markdown','code','text','table','html'].includes(attachment?.kind) || !attachment.ref) return;
     let ref = canonical(attachment.ref);
     if (!/^(?:[a-z]:\\|\\\\)/i.test(ref) && notePath) {
       const path = canonical(notePath);

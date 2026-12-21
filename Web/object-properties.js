@@ -468,6 +468,10 @@
     }
 
     syncLayerField(field, objects, page) {
+      if (objects.some(o => o.commentId)) {
+        field.input.disabled = true;
+        field.input.title = '批注跟随原文或标注区域的图层';
+      } else field.input.removeAttribute('title');
       const manager = this.canvas.containers;
       const descendants = new Set(manager.layersOf(objects));
       const allowed = manager.referenceTargets(objects);
@@ -597,6 +601,7 @@
       }
 
       if (type === 'select') {
+        if (objects.some(o => o.commentId)) return;
         const page = canvas.page;
         const layers = canvas.containers.allLayers(page);
         const target = layers.find((layer) => layer.id === value);

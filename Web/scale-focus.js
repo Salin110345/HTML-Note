@@ -3,23 +3,9 @@
 // Temporary focus has its own camera. Never serialize it into an HTML note,
 // push it onto the edit history or overwrite a timeline node's viewport.
 (() => {
-  function targetAtPointer(c) {
-    const hover = c.focusHover;
-    if (!hover) return null;
-    const el = hover.target;
-    const item = c.targetObject(el);
-    if (item && c.isObjectVisible(item)) {
-      return item.groupId ? c.visibleObjects.filter(o => o.groupId === item.groupId) : [item];
-    }
-    const host = c.containers.gestureHost(el, c.point(hover.x, hover.y));
-    if (host?.container && c.timeline.expanded(host)) return { key: 'sheet/' + host.id, box: host.container };
-    return null;
-  }
-
   function focusCandidate(c) {
-    const selection = c.visibleObjects.filter(o => c.selection.has(o.id));
-    const target = selection.length ? selection : targetAtPointer(c);
-    if (!Array.isArray(target)) return target;
+    const target = c.selectedObjects();
+    if (!target.length) return null;
     const bounds = c.containers.objectBounds(target, 0);
     if (!bounds) return null;
     const { left, top, right, bottom } = bounds;
@@ -36,7 +22,7 @@
         () => this.selectLayerObjects(), 'layer-select-objects');
       row.append(choose, reveal);
       this.layerTrash.before(row);
-      const track = e => { this.focusHover = { x: e.clientX, y: e.clientY, target: e.target }; };
+      const track = e => { this.focusHover = { x: e.clientX, y: e.clientY }; };
       canvas.addEventListener('pointermove', track, true);
       canvas.addEventListener('pointerleave', () => { this.focusHover = null; });
       canvas.addEventListener('pointerdown', e => {
@@ -49,6 +35,7 @@
 
     markLayerSelection() {
       this.layerScope = { token: this.noteToken, pageId: this.page.id, anchor: this.layer?.id };
+      this.ranges?.clear();
       if (!this.selection.size) return;
       this.selection.clear();
       this.manualLine = null;
@@ -61,7 +48,7 @@
         mark.anchor === this.layer?.id && !this.selection.size;
     },
 
-    layerObjectsForScale(layers = this.selectedLayers()) {
+    layerObjectsForSelection(layers = this.selectedLayers()) {
       // A selected page stops at the container anchors. The transform, if
       // requested, owns descendants and must apply to each of them only once.
       return layers.filter(layer => {
@@ -70,7 +57,7 @@
           if (!this.timeline.shown(parent)) return false;
         }
         return true;
-      }).flatMap(layer => layer.objects.filter(o => this.timeline.shown(o)));
+      }).flatMap(layer => layer.objects.filter(o => this.timeline.visible(o) && this.timeline.shown(o)));
     },
 
     selectLayerObjects() {
@@ -78,7 +65,9 @@
       this.closeLayerMenu();
       this.closeTextEditor();
       this.setSelectionKey(null);
-      const objects = this.layerObjectsForScale();
+      this.layerScope = null;
+      this.ranges?.clear();
+      const objects = this.layerObjectsForSelection();
       this.selection = new Set(objects.map(o => o.id));
       this.manualLine = null;
       this.renderWorld();
@@ -134,7 +123,7 @@
       let destination;
       if (!candidate || candidate.key === state?.stack.at(-1)?.key) {
         if (!state?.stack.length) {
-          if (!back) this.notifyBlocked('请选中组件，或把鼠标移到组件或展开框上再按 Z。');
+          if (!back) this.notifyBlocked('请先选中要聚焦的组件，再按 Z。');
           return;
         }
         destination = state.stack.pop().view;

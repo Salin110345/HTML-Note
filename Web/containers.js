@@ -137,7 +137,7 @@ window.NoteContainers = class NoteContainers {
 
   mount(host) {
     const canvas = this.canvas;
-    if (!host || !geometry.isFrame(host) || host.container || host.attachment || !canvas.canEditObject(host)) return false;
+    if (!host || !geometry.isFrame(host) || host.container || !canvas.canEditObject(host)) return false;
     canvas.closeTextEditor();
     canvas.editState(() => this.initialize(host));
     return true;
@@ -177,14 +177,20 @@ window.NoteContainers = class NoteContainers {
       return canvas.notifyBlocked('请先显示并解锁容器内的图层，再解除容器。');
     canvas.editState(() => {
       const layer = canvas.ownerLayer(host);
-      for (const child of host.container.layers) layer.objects.push(...child.objects);
+      const origin = this.parent(layer)?.container ?? { x:0, y:0 };
+      for (const child of host.container.layers) {
+        layer.objects.push(...child.objects);
+        // A free comment is anchored in the local coordinates of its sheet.
+        this.rebaseComments(child, host.container.x-origin.x, host.container.y-origin.y);
+        if (child.comments?.length) (layer.comments ??= []).push(...child.comments);
+      }
       delete host.container;
       this.activate(layer);
     });
   }
 
   controls(context, host) {
-    if (host.attachment || (host.reference && !host.container)) return;
+    if (host.reference && !host.container) return;
     if (!host.container) context.append(action('容器', '将此框设为容器', () => this.mount(host)));
     else {
       context.append(action(host.container.expanded ? '收起' : '展开', '展开 (Shift+A) 或收起 (Shift+F) 容器',
@@ -225,13 +231,14 @@ window.NoteContainers = class NoteContainers {
   // a whole subtree may itself move without changing the children's owner.
   referenceTargets(objects) {
     const refs = objects.filter(item => this.isReference(item));
-    if (!refs.length) return () => true;
+    const excluded = this.canvas.comments?.links?.excludedLayers(objects);
+    if (!refs.length) return target => !excluded?.has(target);
     // Orphans from older versions can be returned to a container manually.
     // Once inside, only layers belonging to that container can be targets.
     const owners = new Set(refs.map(item => this.parent(this.canvas.ownerLayer(item))).filter(Boolean));
     return target => {
       const host = this.parent(target);
-      return !!host && (!owners.size || (owners.size === 1 && owners.has(host)));
+      return !excluded?.has(target) && !!host && (!owners.size || (owners.size === 1 && owners.has(host)));
     };
   }
 
@@ -252,6 +259,7 @@ window.NoteContainers = class NoteContainers {
 
   sync() {
     const layers = this.allLayers();
+    this.canvas.comments?.links?.sync(layers);
     for (const layer of layers) for (const host of layer.objects) {
       const c = host.container;
       if (!c) continue;
@@ -304,7 +312,7 @@ window.NoteContainers = class NoteContainers {
       (host.container.layers.length < 3 || this.canvas.requireEditableLayer(this.current(host)));
   }
 
-  createLayer(host, objects = [], aboveLayerId = host.container.activeLayerId) {
+  createLayer(host, objects = [], aboveLayerId = host.container.activeLayerId, onInsert) {
     const canvas = this.canvas;
     const group = host.container;
     const page = canvas.ownerPage(canvas.ownerLayer(host));
@@ -328,6 +336,7 @@ window.NoteContainers = class NoteContainers {
         this.activate(layer, page);
         canvas.selection = new Set(objects.map((object) => object.id));
       }
+      onInsert?.(layer);
     });
     return true;
   }
@@ -349,7 +358,8 @@ window.NoteContainers = class NoteContainers {
     pointer.sheetDrag = {
       objects, selected, sources, hosts, origin,
       border: c && { left:c.x, top:c.y, right:c.x+c.width, bottom:c.y+c.height },
-      fixed: Boolean(pointer.layer || pointer.remoteFrame || hosts.size !== 1 || (origin && objects.some(item => this.isReference(item)))),
+      fixed: Boolean(pointer.layer || pointer.remoteFrame || hosts.size !== 1 ||
+        objects.some(item => item.commentId) || (origin && objects.some(item => this.isReference(item)))),
       excluded
     };
   }
@@ -534,11 +544,24 @@ window.NoteContainers = class NoteContainers {
     return left < Infinity ? { left:left-padding, top:top-padding, right:right+padding, bottom:bottom+padding } : null;
   }
 
-  bounds(host, padding = 6 * (host.container.displayScale || 1)) {
-    return this.objectBounds(host.container.layers.flatMap(layer => layer.objects),padding);
+  bounds(host, padding = 6 * (host.container.displayScale || 1), automatic = false) {
+    const links = this.canvas.comments?.links;
+    const members = host.container.layers.flatMap(layer => layer.objects);
+    return this.objectBounds(links ? members.filter(item => links.includeInLayout(item, automatic)) : members, padding);
+  }
+
+  rebaseComments(layer, dx, dy) {
+    if (!dx && !dy) return;
+    for (const v of layer.comments ?? []) {
+      if (v.anchor?.kind !== 'canvas' || !v.anchor.rect) continue;
+      v.anchor.rect.x += dx;
+      v.anchor.rect.y += dy;
+    }
   }
 
   setRect(host, left, top, right, bottom) {
+    for (const layer of host.container.layers)
+      this.rebaseComments(layer, host.container.x - left, host.container.y - top);
     Object.assign(host.container, { x: left, y: top, dx: left - host.x, dy: top - host.y,
       width: right - left, height: bottom - top });
   }
@@ -581,9 +604,11 @@ window.NoteContainers = class NoteContainers {
 
   ensureBounds(host) {
     const c = host.container;
-    const bounds = this.bounds(host);
+    const bounds = this.bounds(host, undefined, true);
     if (!bounds) return;
-    if (bounds.left < c.x || bounds.top < c.y || bounds.right > c.x + c.width || bounds.bottom > c.y + c.height)
+    const epsilon = 1e-6;
+    if (bounds.left < c.x-epsilon || bounds.top < c.y-epsilon ||
+        bounds.right > c.x + c.width+epsilon || bounds.bottom > c.y + c.height+epsilon)
       this.setRect(host, Math.min(c.x, bounds.left), Math.min(c.y, bounds.top),
         Math.max(c.x + c.width, bounds.right), Math.max(c.y + c.height, bounds.bottom));
   }
@@ -834,6 +859,7 @@ window.NoteContainers = class NoteContainers {
     const visible = new Set();
     const sheetLevels = new Map();
     let topLevel;
+    const adjust = !canvas.timeline.interactive && canvas.pointer?.type !== 'objects' && !this.transferring;
     const obstacles = [];
     this.walk(canvas.page, (layer) => {
       for (const item of layer.objects) {
@@ -864,7 +890,7 @@ window.NoteContainers = class NoteContainers {
         view?.frame.remove();
         view = this.createWindow(host);
       }
-      if (!canvas.timeline.interactive && canvas.pointer?.type !== 'objects' && !this.transferring) this.ensureBounds(host);
+      if (adjust) this.ensureBounds(host);
       this.preview(view,drag,target);
       const { line, frame, side, title, fit, reference, collapse } = view;
       line.style.zIndex = ++z;
@@ -889,6 +915,7 @@ window.NoteContainers = class NoteContainers {
       }
       side.querySelector('.container-heading button:last-child').disabled = !editable || Boolean(this.current(host)?.locked);
     });
+    if (adjust) canvas.comments?.links?.adjust.clear();
     for (const [id, view] of this.windows) if (!visible.has(id)) {
       view.frame.remove();
       view.line.remove();

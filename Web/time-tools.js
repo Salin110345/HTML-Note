@@ -38,7 +38,7 @@ window.TimeTools = class TimeTools {
       }
     },true);
     for(const ev of ['copy','cut','paste','drop'])window.addEventListener(ev,e=>{
-      if(m.interactive&&!this.c.edit&&!isInput(e.target)&&!e.target.closest?.('dialog')){
+      if(m.interactive&&!this.c.editingText(e)&&!e.target.closest?.('dialog')){
         e.stopImmediatePropagation();e.preventDefault();
       }
     },true);
@@ -54,10 +54,10 @@ window.TimeTools = class TimeTools {
   }
   key(e){
     const m=this.m,c=this.c,k=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
-    if(!c.page||document.querySelector('dialog[open]')||e.isComposing||e.defaultPrevented)return;
+    if(!c.page||c.inLibrary(e)||document.querySelector('dialog[open]')||e.isComposing||e.defaultPrevented)return;
     const eat=()=>{e.preventDefault();e.stopImmediatePropagation()};
     if(k==='escape'&&m.brush){eat();this.painter.off();return}
-    if(isInput(e.target)||c.edit)return;
+    if(c.editingText(e))return;
     if(k==='escape'){
       const panel=this.area.querySelector('.container-window [popover]:popover-open');
       if(panel){eat();panel.hidePopover();return}
@@ -75,7 +75,7 @@ window.TimeTools = class TimeTools {
     if(!ctrl&&k==='h'&&!e.altKey){
       eat();if(e.repeat)return;
       if(e.shiftKey){m.hiddenMode=!m.hiddenMode;c.render()}
-      else if(!m.linking&&!m.brush)m.hide(c.objects.filter(o=>c.selection.has(o.id)));
+      else if(!m.linking&&!m.brush)m.hide(c.selectedObjects());
       return;
     }
     if(m.focused&&m.active&&!m.brush){
@@ -117,7 +117,7 @@ window.TimeTools = class TimeTools {
     this.contextTimer=setTimeout(()=>{
       if(!c.getObject(o.id)||c.edit)return;
       const pop=m.ui.popup=node('div','time-menu');
-      const objects=c.selection.has(o.id)?c.objects.filter(item=>c.selection.has(item.id)):[o];
+      const objects=c.selection.has(o.id)?c.selectedObjects():[o];
       pop.append(action(m.shown(o)?'隐藏　H':'显示　H','切换组件显隐',()=>{m.ui.closeMenu();m.hide(objects)}));
       if(m.active&&!m.view)pop.append(action('添加到时间轴','添加一个节点',()=>{m.ui.closeMenu();m.addLinks(objects.map(i=>i.id))}));
       document.body.append(pop);

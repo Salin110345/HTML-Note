@@ -76,7 +76,7 @@
   scrollbar-width: thin;
   cursor: text;
 }
-.frame-content { position: absolute; inset: 8%; z-index: 1; min-width: 0; min-height: 0; }
+.frame-content { position: absolute; inset: calc(var(--frame-inset, 0%) + 3px); z-index: 1; min-width: 0; min-height: 0; }
 .attachment-preview { overscroll-behavior: contain; }
 .shape-object > .frame-content[hidden] { display: none; }
 .line-object { pointer-events: none; }

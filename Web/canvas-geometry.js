@@ -4,9 +4,10 @@ window.NoteGeometry = (() => {
   const types = [
     { name: '图形', tools: [['rectangle', '矩形'], ['roundedRectangle', '圆角矩形'], ['diamond', '菱形'], ['ellipse', '椭圆'], ['triangle', '三角形'], ['hollowRectangle', '无填充矩形']] },
     { name: '箭头', tools: [['arrow', '箭头'], ['doubleArrow', '双向箭头']] },
-    { name: '线条', tools: [['curve', '曲线'], ['straight', '直线'], ['dashed', '虚线'], ['wave', '波浪线']] }
+    { name: '线条', tools: [['straight', '直线'], ['dashed', '虚线'], ['wave', '波浪线']] }
   ];
   const lineTypes = new Set(types.slice(1).flatMap((row) => row.tools.map(([id]) => id)));
+  lineTypes.add('curve'); // Preserve the shape and checksum of existing notes. No new tool.
   const shapes = {
     roundedRectangle: 'M12 3 H88 Q97 3 97 13 V87 Q97 97 88 97 H12 Q3 97 3 87 V13 Q3 3 12 3 Z',
     rectangle: 'M3 3 H97 V97 H3 Z',
@@ -105,9 +106,10 @@ window.NoteGeometry = (() => {
     return { x, y, length, ux: length ? x / length : 1, uy: length ? y / length : 0 };
   }
 
-  function snap(point, objects, radius, accepts = () => true) {
-    // The visible list is in paint order. A hollow frame catches only its
-    // explicitly targeted handles so that objects underneath remain reachable.
+  function snapTargets(point, objects, radius, accepts = () => true) {
+    // Choose the closest eligible anchor on each object. Paint order breaks
+    // ties only. A hollow rectangle never captures its entire interior.
+    const candidates = [];
     for (let i = objects.length-1; i>=0; i--) {
       const object = objects[i];
       if (isLine(object)) continue;
@@ -116,18 +118,22 @@ window.NoteGeometry = (() => {
           point.y < object.y - pad || point.y > object.y + object.height + pad) continue;
       const c = center(object), d = measure(point,c).length;
       let best = accepts(c) && (d < radius || (!object.noFill && containsPoint(object,point))) ? c : null;
-      let distance = best ? Math.min(d,radius) : radius;
+      let distance = best ? d : Infinity;
       for (const anchor of edgeAnchors(object)) {
         if (!accepts(anchor)) continue;
         const length = measure(point, anchor).length;
-        if (length < distance) {
+        if (length < radius && length < distance) {
           best = anchor;
           distance = length;
         }
       }
-      if (best) return best;
+      if (best) candidates.push({point:best, distance});
     }
-    return point;
+    return candidates.sort((a,b) => a.distance - b.distance).map(entry => entry.point);
+  }
+
+  function snap(point, objects, radius, accepts) {
+    return snapTargets(point, objects, radius, accepts)[0] ?? point;
   }
 
   function snapBackground(point, settings, { x = {}, y = {} } = {}) {
@@ -155,19 +161,35 @@ window.NoteGeometry = (() => {
     return best;
   }
 
+  const validBend = p => Number.isFinite(p?.along) && Number.isFinite(p?.normal);
+  const defaultBend = line => ({ along:.5, normal:line.type === 'curve' ? .18 : 0 });
+  function lineBends(line) {
+    return Array.isArray(line.waypoints) && line.waypoints.length && line.waypoints.every(validBend)
+      ? line.waypoints : [validBend(line.bend) ? line.bend : defaultBend(line)];
+  }
+  function placeBend(from, vector, bend) {
+    return { x:from.x + vector.x*bend.along - vector.y*bend.normal,
+             y:from.y + vector.y*bend.along + vector.x*bend.normal };
+  }
+
   function curveData(object,from,to,fromObject,toObject) {
     const vector = measure(from, to);
-    const bend = object.bend ?? { along: .5, normal: object.type === 'curve' ? .18 : 0 };
-    const middle = {
-      x: from.x + vector.x * bend.along - vector.y * bend.normal,
-      y: from.y + vector.y * bend.along + vector.x * bend.normal
-    };
-    const control = Math.abs(bend.normal * vector.length) >= .25 ? {
+    const bends = lineBends(object);
+    const knots = bends.map(b => placeBend(from,vector,b));
+    const middle = knots[0];
+    const control = bends.length === 1 && !object.polyline && Math.abs(bends[0].normal * vector.length) >= .25 ? {
       x: 2 * middle.x - (from.x + to.x) / 2,
       y: 2 * middle.y - (from.y + to.y) / 2
     } : null;
     const style = window.NoteLineStyle.measure(object,fromObject,toObject);
-    return { from, to, middle, control, vector, style, connected: Boolean(fromObject && toObject) };
+    const route = { from, to, middle, knots, control, vector, style, connected:Boolean(fromObject && toObject) };
+    // Unmodified straight / single-bend lines retain their original path.
+    if (knots.length > 1 || object.polyline || object.type === 'wave') {
+      const groups = object.type==='wave' && knots.length===1 && !object.bend
+        ? [[[from,to]]] : routeGroups(object,route);
+      route.segments = object.type === 'wave' ? waveSegments(groups,style.scale) : groups.flat();
+    }
+    return route;
   }
 
   function resolveEndpoint(point, owner) {
@@ -268,7 +290,7 @@ window.NoteGeometry = (() => {
   }
 
   function splitAtBorders(segment,boxes,visible,internal) {
-    if (segment.length===2) {
+    if (segment.length===2 && boxes.every(box => segment.some(p=>p.anchor===8 && p.objectId===box.objectId))) {
       const [start,end]=segment;
       let lo=0, hi=1;
       for (const box of boxes) {
@@ -321,21 +343,155 @@ window.NoteGeometry = (() => {
   const xy = (point) => `${point.x} ${point.y}`;
 
   function lineSegments(object, points) {
-    if (points.segments) return points.segments;
-    const { from, to, control, vector } = points;
-    if (control) return [[from, to, control]];
-    const scale = points.style.scale;
-    if (object.type !== 'wave' || object.bend || vector.length < 8 * scale) return [[from, to]];
+    return points.segments ?? [points.control ? [points.from,points.to,points.control] : [points.from,points.to]];
+  }
 
-    const halfWaves = Math.max(2, Math.min(120, Math.round(vector.length / (13 * scale))));
-    const halfWidth = vector.length / halfWaves;
-    const amplitude = Math.min(10 * scale, halfWidth * .75);
-    const at = (step, offset = 0) => ({
-      x: from.x + vector.ux * step - vector.uy * offset,
-      y: from.y + vector.uy * step + vector.ux * offset
+  // Each group is one interval from knot to knot. A shared tangent at
+  // each knot plus two quadratic arcs per interval is enough to interpolate
+  // every handle, with no global solve and no overshoot at a reversal.
+  function routeGroups(line,data) {
+    const {from,to,knots,control,vector} = data;
+    const nodes = [from,...knots,to];
+    if (line.polyline) return nodes.slice(1).map((p,i) => [[nodes[i],p]]);
+    if (knots.length === 1) {
+      const segment = control ? [from,to,control] : [from,to];
+      if (!control) return [[[from,knots[0]]],[[knots[0],to]]];
+      return [[subsegment(segment,0,.5)],[subsegment(segment,.5,1)]];
+    }
+    // Inserting a handle splits the old guide exactly until the guide is
+    // reshaped. Stored controls are relative to the two logical endpoints.
+    const spans = line.pathSpans;
+    if (Array.isArray(spans) && spans.length===nodes.length-1 && spans.every(group =>
+        Array.isArray(group) && group.length>0 && group.every((p,i)=>p &&
+        (!p.control || validBend(p.control)) && (i===group.length-1 || validBend(p.end))))) {
+      return spans.map((parts,i)=>{
+        let a = nodes[i];
+        return parts.map((part,j)=>{
+          const b = j===parts.length-1 ? nodes[i+1] : placeBend(from,vector,part.end);
+          const seg = part.control ? [a,b,placeBend(from,vector,part.control)] : [a,b];
+          a = b;
+          return seg;
+        });
+      });
+    }
+    const directions = nodes.slice(1).map((b,i)=>measure(nodes[i],b));
+    const tangents = nodes.map((a,i)=>{
+      const u = directions[i-1] ?? directions[i], v = directions[i] ?? directions[i-1];
+      const k = .125*Math.min(u.length,v.length);
+      return {x:k*(u.ux+v.ux),y:k*(u.uy+v.uy)};
     });
-    return Array.from({ length: halfWaves }, (_, i) => [at(halfWidth * i), at(halfWidth * (i + 1)),
-      at(halfWidth * (i + .5), i % 2 ? -amplitude : amplitude)]);
+    return nodes.slice(1).map((b,i)=>{
+      const a = nodes[i], u=tangents[i], v=tangents[i+1];
+      const left={x:a.x+u.x,y:a.y+u.y}, right={x:b.x-v.x,y:b.y-v.y};
+      const mid=at([left,right],.5);
+      return [[a,mid,left],[mid,b,right]];
+    });
+  }
+
+  // Modulate the selected guide instead of replacing a bent wave with a
+  // solid curve. Each knot remains on the wave, with a new phase per span.
+  function waveSegments(groups,scale) {
+    let sign=1;
+    return groups.flatMap(parts=>{
+      const samples = [{p:parts[0][0],s:0}];
+      for (const part of parts) {
+        const n = part[2] ? 20 : 1;
+        for (let i=1;i<=n;i++) {
+          const p=at(part,i/n), last=samples.at(-1);
+          samples.push({p,s:last.s+measure(last.p,p).length});
+        }
+      }
+      const length=samples.at(-1).s;
+      if (length < 8*scale) return parts;
+      const count=Math.max(groups.length===1 ? 2 : 1,Math.min(120,Math.round(length/(13*scale))));
+      const amplitude=Math.min(10*scale,length/count*.75);
+      let j=1;
+      const sample = s=>{
+        while (j<samples.length-1 && samples[j].s<s) j++;
+        const a=samples[j-1], b=samples[j];
+        return at([a.p,b.p],(s-a.s)/(b.s-a.s||1));
+      };
+      let start=parts[0][0];
+      return Array.from({length:count},(_,i)=>{
+        const middle=sample(length*(i+.5)/count);
+        const end=i===count-1 ? parts.at(-1)[1] : sample(length*(i+1)/count);
+        const d=measure(start,end);
+        const segment=[start,end,{x:middle.x-sign*amplitude*d.uy,y:middle.y+sign*amplitude*d.ux}];
+        sign=-sign;
+        start=end;
+        return segment;
+      });
+    });
+  }
+
+  // Find the nearest point on the guide, not its axis-aligned bounds or
+  // the control polygon. The same projection drives preview and insertion.
+  function projection(segment,point) {
+    let best={d:Infinity};
+    function sample(t) {
+      const p=at(segment,t),d=measure(p,point).length;
+      if (d<best.d) best={t,p,d};
+      return d;
+    }
+    const n=segment[2] ? 16 : 1;
+    for (let i=0;i<n;i++) {
+      const a=at(segment,i/n), b=at(segment,(i+1)/n), v=measure(a,b);
+      const dot=(point.x-a.x)*v.ux+(point.y-a.y)*v.uy;
+      sample((i+Math.min(1,Math.max(0,dot/(v.length||1))))/n);
+    }
+    if (segment[2]) {
+      let lo=Math.max(0,best.t-1/n),hi=Math.min(1,best.t+1/n);
+      for(let i=0;i<32;i++) {
+        const a=(2*lo+hi)/3,b=(lo+2*hi)/3;
+        if(sample(a)<sample(b)) hi=b; else lo=a;
+      }
+    }
+    return best;
+  }
+
+  function waypointAt(line,points,point,radius) {
+    const from=points.logicalFrom, to=points.logicalTo;
+    if (points.hidden || !measure(from,to).length) return null;
+    const data=curveData(line,from,to), groups=routeGroups(line,data);
+    let best;
+    groups.forEach((parts,i)=>parts.forEach((part,j)=>{
+      const hit=projection(part,point);
+      if (!best || hit.d<best.d) best={...hit,i,j};
+    }));
+    if (!best || best.d>radius+points.style.scale*(line.type==='wave' ? 5 : 0)) return null;
+    if ([from,...points.knots,to].some(p=>measure(p,best.p).length<radius*.4)) return null;
+    if (points.internal?.some(s=>projection(s,best.p).d<1e-4)) return null;
+    return {...best,groups,from,to};
+  }
+
+  function setBends(line,bends) {
+    delete line.pathSpans;
+    delete line.waypoints;
+    delete line.bend;
+    if (line.type==='curve') line.type='straight';
+    if (bends.length>1) line.waypoints=bends;
+    else if (bends.length===1) line.bend=bends[0];
+  }
+  function addWaypoint(line,hit) {
+    const {i,j,t,p,groups,from,to}=hit;
+    const relative = q=>bendAt(q,from,to);
+    const bends=lineBends(line).slice();
+    bends.splice(i,0,relative(p));
+    setBends(line,bends);
+    if (line.polyline) return;
+    const parts=groups[i], seg=parts[j];
+    const left=parts.slice(0,j), right=parts.slice(j+1);
+    if (t>0) left.push(subsegment(seg,0,t));
+    if (t<1) right.unshift(subsegment(seg,t,1));
+    groups.splice(i,1,left,right);
+    if (groups.some(g=>g.some(part=>part[2]))) {
+      line.pathSpans=groups.map(group=>group.map((part,k)=>{
+        const out={};
+        if (k<group.length-1) out.end=relative(part[1]);
+        if (part[2]) out.control=relative(part[2]);
+        return out;
+      }));
+    }
   }
 
   function segmentPath(segments) {
@@ -368,8 +524,9 @@ window.NoteGeometry = (() => {
       const baseY = tip.y - uy * depth;
       return [{ x: baseX - uy * wing, y: baseY + ux * wing }, tip, { x: baseX + uy * wing, y: baseY - ux * wing }];
     }
-    const ending = arrow(to, points.segments?.at(-1)?.[2] ?? control ?? from);
-    return object.type === 'doubleArrow' ? [arrow(from, control ?? to), ending] : [ending];
+    const first=points.segments?.[0],last=points.segments?.at(-1);
+    const ending = arrow(to, last?.[2] ?? last?.[0] ?? control ?? from);
+    return object.type === 'doubleArrow' ? [arrow(from, first?.[2] ?? first?.[1] ?? control ?? to), ending] : [ending];
   }
 
   function arrowsFor(object, points) {
@@ -410,18 +567,22 @@ window.NoteGeometry = (() => {
   }
 
   function lineBounds(points) {
-    const coords = [points.from, points.to];
+    let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
+    function take(point) {
+      left=Math.min(left,point.x); top=Math.min(top,point.y);
+      right=Math.max(right,point.x); bottom=Math.max(bottom,point.y);
+    }
+    take(points.from); take(points.to);
     if (points.segments) {
-      for (const segment of points.segments) coords.push(...segment);
-    } else if (points.control) coords.push(points.control);
+      for (const segment of points.segments) for (const p of segment) take(p);
+    } else if (points.control) take(points.control);
     // The label's clip path uses this box too. Leave space for both arrow wings.
     const pad = Math.max(1,18 * points.style.scale);
-    const x = Math.min(...coords.map((point) => point.x)) - pad;
-    const y = Math.min(...coords.map((point) => point.y)) - pad;
-    return { x, y, width: Math.max(...coords.map((point) => point.x)) - x + pad, height: Math.max(...coords.map((point) => point.y)) - y + pad };
+    return { x:left-pad, y:top-pad, width:right-left+2*pad, height:bottom-top+2*pad };
   }
 
   return { types, shapes, shapeSpace, frameInset, isLine, isFrame, isBareShape, drawBox, drawLine,
-    anchors, center, containsPoint, measure, snap, snapBackground, bendAt, linePoints,
+    anchors, center, containsPoint, measure, snap, snapTargets, snapBackground, bendAt, linePoints,
+    lineBends, setBends, waypointAt, addWaypoint,
     pathFor, internalPath, arrowsFor, lineBounds, insideMarquee };
 })();

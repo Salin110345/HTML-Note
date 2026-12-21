@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace HtmlNotes
@@ -22,6 +23,9 @@ namespace HtmlNotes
         private readonly Panel content;
         private readonly Panel tabBar;
         private readonly FlowLayoutPanel tabStrip;
+        private readonly Panel homeStrip;
+        private readonly Button homeButton;
+        private Tab home;
         private readonly FlowLayoutPanel commands;
         private readonly Button recentButton;
         private readonly ContextMenuStrip recentMenu;
@@ -54,7 +58,13 @@ namespace HtmlNotes
             commands.Controls.Add(recentButton);
 
             tabStrip = new FlowLayoutPanel { Name = "WorkspaceTabStrip", Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(5, 3, 5, 0) };
+            homeStrip = new Panel { Dock = DockStyle.Left, Width = 88 };
+            homeButton = MakeButton("⌂ 首页", "首页");
+            homeButton.Name = "WorkspaceHome";
+            homeButton.Click += delegate { if (!decidingClose) host.ShowHome(); };
+            homeStrip.Controls.Add(homeButton);
             tabBar.Controls.Add(tabStrip);
+            tabBar.Controls.Add(homeStrip);
             tabBar.Controls.Add(commands);
             Controls.Add(content);
             Controls.Add(tabBar);
@@ -76,8 +86,23 @@ namespace HtmlNotes
         }
 
         internal Form ActiveContent { get { return active == null ? null : active.Content; } }
-        internal IEnumerable<Form> TabContents { get { return tabs.Select(tab => tab.Content); } }
+        internal IEnumerable<Form> TabContents
+        {
+            get
+            {
+                if (home != null) yield return home.Content;
+                foreach (var item in tabs) yield return item.Content;
+            }
+        }
         internal bool IsConfirmingClose { get { return decidingClose; } }
+
+        internal bool ActivateHome()
+        {
+            if (home == null || home.Content.IsDisposed) return false;
+            SelectTab(home);
+            ((NoteWindow)home.Content).LibraryFocus();
+            return true;
+        }
 
         internal bool ActivateNote(string path)
         {
@@ -105,6 +130,16 @@ namespace HtmlNotes
 
         internal void AddTab(Form editor)
         {
+            // The pinned home control is never part of the scrolling tab strip.
+            // A direct file launch does not initialize an extra WebView until needed.
+            var note = editor as NoteWindow;
+            if (note != null && note.IsHome)
+            {
+                home = new Tab { Content = editor, Header = homeStrip, Label = homeButton };
+                editor.FormClosed += delegate { if (active == home) active = null; home = null; };
+                AttachContent(home);
+                return;
+            }
             var tab = new Tab { Content = editor, Header = new Panel(), Label = MakeButton("", "打开标签"), Close = MakeButton("×", "关闭标签") };
             tab.Header.Margin = new Padding(0, 0, 4, 0);
             tab.Label.Dock = DockStyle.Fill;
@@ -118,14 +153,20 @@ namespace HtmlNotes
             tabs.Add(tab);
             tabStrip.Controls.Add(tab.Header);
 
+            editor.TextChanged += delegate { UpdateTabTitle(tab); };
+            editor.FormClosed += delegate { RemoveTab(tab); };
+            UpdateTabTitle(tab);
+            AttachContent(tab);
+        }
+
+        private void AttachContent(Tab tab)
+        {
+            var editor = tab.Content;
             editor.TopLevel = false;
             editor.FormBorderStyle = FormBorderStyle.None;
             editor.MinimumSize = Size.Empty;
             editor.Dock = DockStyle.Fill;
-            editor.TextChanged += delegate { UpdateTabTitle(tab); };
-            editor.FormClosed += delegate { RemoveTab(tab); };
             content.Controls.Add(editor);
-            UpdateTabTitle(tab);
             ApplyAppearance(this, EventArgs.Empty);
             SelectTab(tab);
         }
@@ -159,7 +200,7 @@ namespace HtmlNotes
             tab.Content.BringToFront();
             Text = tab.Content.Text;
             ColorTabs(AppearanceSettings.Load());
-            tabStrip.ScrollControlIntoView(tab.Header);
+            if (tab != home) tabStrip.ScrollControlIntoView(tab.Header);
             tab.Content.Focus();
         }
 
@@ -187,11 +228,40 @@ namespace HtmlNotes
             tabs.RemoveAt(index);
             tab.Header.Dispose();
             if (Disposing || IsDisposed || closeApproved) return;
-            if (tabs.Count == 0) { if (!decidingClose) Close(); }
+            if (tabs.Count == 0) { FitTabBar(); if (!decidingClose) host.ShowHome(); }
             else
             {
                 FitTabBar();
                 if (wasActive) SelectTab(tabs[Math.Min(index, tabs.Count - 1)]);
+            }
+        }
+
+        internal async Task<bool> CloseForRemoval(NoteWindow[] editors)
+        {
+            if (decidingClose) return false;
+            var before = active;
+            var targets = tabs.Where(t => editors.Contains(t.Content as NoteWindow)).ToArray();
+            SetClosing(true);
+            try
+            {
+                foreach (var tab in targets)
+                {
+                    SelectTab(tab);
+                    var answer = new TaskCompletionSource<bool>();
+                    Confirm(tab, ok => BeginInvoke(new Action(() => answer.TrySetResult(ok))));
+                    if (!await answer.Task) return false;
+                }
+                foreach (var tab in targets)
+                {
+                    if (!((NoteWindow)tab.Content).CompleteAssetClose()) return false;
+                    tab.Content.Close();
+                }
+                return true;
+            }
+            finally
+            {
+                SetClosing(false);
+                if (before != null && (before == home || tabs.Contains(before))) SelectTab(before);
             }
         }
 
@@ -249,7 +319,7 @@ namespace HtmlNotes
         private void SetClosing(bool closing)
         {
             decidingClose = closing;
-            commands.Enabled = tabStrip.Enabled = !closing;
+            homeButton.Enabled = commands.Enabled = tabStrip.Enabled = !closing;
         }
 
         protected override bool ProcessCmdKey(ref Message message, Keys keys)
@@ -259,10 +329,13 @@ namespace HtmlNotes
                 RequestTabClose(active.Content);
                 return true;
             }
-            if (!decidingClose && (keys == (Keys.Control | Keys.Tab) || keys == (Keys.Control | Keys.Shift | Keys.Tab)) && tabs.Count > 1)
+            if (!decidingClose && (keys == (Keys.Control | Keys.Tab) || keys == (Keys.Control | Keys.Shift | Keys.Tab)) && tabs.Count > 0)
             {
                 int step = (keys & Keys.Shift) == Keys.Shift ? -1 : 1;
-                SelectTab(tabs[(tabs.IndexOf(active) + step + tabs.Count) % tabs.Count]);
+                int index = tabs.IndexOf(active) + step;
+                if (active == home && step == -1) index = tabs.Count - 1;
+                if (index < 0 || index >= tabs.Count) host.ShowHome();
+                else SelectTab(tabs[index]);
                 return true;
             }
             return base.ProcessCmdKey(ref message, keys);
@@ -281,9 +354,18 @@ namespace HtmlNotes
                     item.DropDownItems.Add("重新定位…", null, delegate
                     {
                         var selected = Ui.ChooseHtml(this);
-                        if (selected != null && OpenRecent(selected)) host.Recent.Remove(file);
+                        if (selected != null && OpenRecent(selected))
+                        {
+                            host.Recent.Remove(file);
+                            if (ActiveContent is NoteWindow) host.UpdateLibrary(file, selected, true);
+                            else host.LibraryChanged(null, null, null);
+                        }
                     });
-                    item.DropDownItems.Add("从最近记录移除", null, delegate { host.Recent.Remove(file); });
+                    item.DropDownItems.Add("从最近记录移除", null, delegate
+                    {
+                        host.Recent.Remove(file);
+                        host.LibraryChanged(null, null, null);
+                    });
                 }
                 recentMenu.Items.Add(item);
             }
@@ -311,6 +393,8 @@ namespace HtmlNotes
             }
             float scale = DeviceDpi / 96f;
             tabRowHeight = (int)(Math.Max(30, size + 13) * scale);
+            homeStrip.Width = (int)(Math.Max(78, size * 4 + 15) * scale);
+            homeButton.SetBounds(tabStrip.Padding.Left, tabStrip.Padding.Top, homeStrip.Width - tabStrip.Padding.Left, tabRowHeight);
             commands.Width = (int)(Math.Max(125, size * 6 + 40) * scale);
             commands.Controls[0].Size = new Size((int)(30 * scale), tabRowHeight);
             recentButton.Size = new Size(commands.Width - commands.Controls[0].Width - commands.Padding.Horizontal - 2, tabRowHeight);
@@ -327,7 +411,7 @@ namespace HtmlNotes
         {
             if (tabRowHeight == 0 || Disposing || IsDisposed) return;
             // Use the space before scrollbars are applied, including the gap around each tab.
-            int available = tabBar.ClientSize.Width - commands.Width;
+            int available = tabBar.ClientSize.Width - commands.Width - homeStrip.Width;
             int required = tabStrip.Padding.Horizontal + tabs.Sum(tab => tab.Header.Width + tab.Header.Margin.Horizontal);
             bool overflow = tabs.Count > 0 && required > available;
             if (!overflow && tabStrip.AutoScroll)
@@ -340,7 +424,7 @@ namespace HtmlNotes
             if (overflow) height += SystemInformation.HorizontalScrollBarHeight;
             if (tabBar.Height != height) tabBar.Height = height;
             if (overflow && !tabStrip.AutoScroll) tabStrip.AutoScroll = true;
-            if (overflow && active != null) tabStrip.ScrollControlIntoView(active.Header);
+            if (overflow && active != null && active != home) tabStrip.ScrollControlIntoView(active.Header);
         }
 
         private void ColorTabs(Dictionary<string, object> appearance)
@@ -350,6 +434,8 @@ namespace HtmlNotes
             Color selected = AppearanceSettings.ThemeColor(appearance, "selected-background", "#DDECE6");
             Color selectedText = AppearanceSettings.ThemeColor(appearance, "selected-text", "#20262E");
             Color ordinary = AppearanceSettings.ThemeColor(appearance, "toolbar-background", "#EDF3F1");
+            homeButton.BackColor = home != null && active == home ? selected : ordinary;
+            homeButton.ForeColor = home != null && active == home ? selectedText : foreground;
             foreach (var tab in tabs)
             {
                 tab.Label.BackColor = tab.Close.BackColor = active == tab ? selected : ordinary;

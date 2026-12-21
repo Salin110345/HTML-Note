@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Microsoft.Web.WebView2.Core;
 
 namespace HtmlNotes
@@ -13,6 +14,11 @@ namespace HtmlNotes
         private static readonly Dictionary<string, string> ResourceTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { ".css", "text/css" },
+            { ".json", "application/json" },
+            { ".wasm", "application/wasm" },
+            { ".gltf", "model/gltf+json" },
+            { ".glb", "model/gltf-binary" },
+            { ".csv", "text/csv" },
             { ".js", "text/javascript" },
             { ".mjs", "text/javascript" },
             { ".png", "image/png" },
@@ -67,88 +73,11 @@ namespace HtmlNotes
                     window.addEventListener('DOMContentLoaded', reportPage, { capture: true, once: true });
                     window.addEventListener('hashchange', reportPage);
                     window.addEventListener('popstate', reportPage);
-                    const mouseFields = Object.getOwnPropertyDescriptors(MouseEvent.prototype);
-                    const pointerFields = Object.getOwnPropertyDescriptors(PointerEvent.prototype);
-                    const invoke = Reflect.apply;
-                    const capturePointer = Element.prototype.setPointerCapture;
-                    const releasePointer = Element.prototype.releasePointerCapture;
-                    const read = (event, key) => invoke((mouseFields[key] || pointerFields[key]).get, event, []);
-                    let layerDrag;
-                    let nextDragId = 0;
-                    let suppressDragClick = false;
-                    const reportLayerDrag = (drag, phase, event) => send({
-                        channel, type: 'html-notes-preview-layer-drag', phase, dragId: drag.id,
-                        x: event ? read(event, 'clientX') : 0, y: event ? read(event, 'clientY') : 0,
-                        screenX: drag.screenX, screenY: drag.screenY,
-                        dx: event ? read(event, 'screenX') - drag.screenX : 0,
-                        dy: event ? read(event, 'screenY') - drag.screenY : 0,
-                        shiftKey: !!event && read(event, 'shiftKey')
-                    }, editor);
-                    const finishLayerDrag = (phase, event) => {
-                        const drag = layerDrag;
-                        if (!drag) return;
-                        layerDrag = null;
-                        reportLayerDrag(drag, phase, event);
-                        if (phase === 'end' && !drag.moved && Math.hypot(read(event, 'screenX') - drag.screenX,
-                            read(event, 'screenY') - drag.screenY) <= 3)
-                            send({ channel, type: 'html-notes-preview-select', ctrlKey: true }, editor);
-                        try { invoke(releasePointer, drag.target, [drag.pointer]); } catch {}
-                    };
-                    window.addEventListener('pointerdown', event => {
-                        if (!event.isTrusted || read(event, 'pointerType') !== 'mouse' || read(event, 'button') !== 0) return;
-                        suppressDragClick = false;
-                        finishLayerDrag('cancel');
-                        if (!read(event, 'ctrlKey')) return;
-                        const target = document.documentElement;
-                        const pointer = read(event, 'pointerId');
-                        try { invoke(capturePointer, target, [pointer]); } catch { return; }
-                        event.preventDefault();
-                        event.stopImmediatePropagation();
-                        suppressDragClick = true;
-                        layerDrag = { id: ++nextDragId, pointer, target,
-                            screenX: read(event, 'screenX'), screenY: read(event, 'screenY') };
-                        reportLayerDrag(layerDrag, 'start', event);
-                    }, true);
-                    window.addEventListener('pointermove', event => {
-                        if (!event.isTrusted || layerDrag?.pointer !== read(event, 'pointerId')) return;
-                        if (!(read(event, 'buttons') & 1)) { finishLayerDrag('cancel'); return; }
-                        event.preventDefault();
-                        event.stopImmediatePropagation();
-                        layerDrag.moved ||= Math.hypot(read(event, 'screenX') - layerDrag.screenX,
-                            read(event, 'screenY') - layerDrag.screenY) > 3;
-                        reportLayerDrag(layerDrag, 'move', event);
-                    }, true);
-                    window.addEventListener('pointerup', event => {
-                        if (!event.isTrusted || read(event, 'pointerType') !== 'mouse' || read(event, 'button') !== 0) return;
-                        if (layerDrag?.pointer !== read(event, 'pointerId')) {
-                            send({ channel, type: 'html-notes-preview-layer-release', screenX: read(event, 'screenX'),
-                                screenY: read(event, 'screenY'), shiftKey: read(event, 'shiftKey') }, editor);
-                            return;
-                        }
-                        event.preventDefault();
-                        event.stopImmediatePropagation();
-                        finishLayerDrag('end', event);
-                    }, true);
-                    window.addEventListener('pointercancel', event => {
-                        if (event.isTrusted && layerDrag?.pointer === read(event, 'pointerId')) finishLayerDrag('cancel');
-                    }, true);
                     window.addEventListener('keydown', event => {
-                        if (!event.isTrusted || event.key !== 'Escape' || !layerDrag) return;
+                        if (!event.isTrusted || event.isComposing || event.key !== 'Escape') return;
                         event.preventDefault();
                         event.stopImmediatePropagation();
-                        finishLayerDrag('cancel');
-                    }, true);
-                    window.addEventListener('blur', () => finishLayerDrag('cancel'));
-                    window.addEventListener('pagehide', () => finishLayerDrag('cancel'));
-                    window.addEventListener('click', event => {
-                        if (!event.isTrusted || read(event, 'button') !== 0) return;
-                        if (suppressDragClick && event.detail > 0) {
-                            suppressDragClick = false;
-                            event.preventDefault();
-                            event.stopImmediatePropagation();
-                            return;
-                        }
-                        send({ channel, type: 'html-notes-preview-select', ctrlKey: read(event, 'ctrlKey') }, editor);
+                        send({channel, type:'html-notes-preview-exit'}, editor);
                     }, true);
                     window.addEventListener('click', event => {
                         if (event.defaultPrevented || event.button !== 0) return;
@@ -163,39 +92,29 @@ namespace HtmlNotes
                         event.preventDefault();
                         location.assign(url);
                     });
-                    window.addEventListener('wheel', event => {
-                        if ((!event.ctrlKey && !event.altKey) || !event.isTrusted) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        send({
-                            channel, type: 'html-notes-preview-wheel', altKey: event.altKey, ctrlKey: event.ctrlKey,
-                            x: event.clientX, y: event.clientY, deltaY: event.deltaY, deltaMode: event.deltaMode
-                        }, editor);
-                    }, { capture: true, passive: false });
-                    window.addEventListener('dragover', event => {
-                        if (!event.isTrusted || !event.dataTransfer?.types.includes('Files')) return;
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = 'copy';
-                    }, true);
-                    window.addEventListener('drop', event => {
-                        if (!event.isTrusted || !event.dataTransfer?.types.includes('Files')) return;
-                        event.preventDefault();
-                        event.stopImmediatePropagation();
-                        send({ channel, type: 'html-notes-preview-drop', x: event.clientX, y: event.clientY,
-                            files: Array.from(event.dataTransfer.files) }, editor);
-                    }, true);
+                    " + QuoteRelay() + @"
                 })();";
             }
         }
 
-        internal string Register(string file)
+        private string QuoteRelay()
+        {
+            var script = Path.Combine(Ui.WebDirectory(), "html-quote.js");
+            return File.Exists(script) ? File.ReadAllText(script).Replace("__HTML_QUOTE_TOKEN__", inputChannel) : "";
+        }
+
+        private readonly HashSet<string> enhancedHosts = new HashSet<string>(StringComparer.Ordinal);
+
+        internal string Register(string file, bool enhanced = false)
         {
             file = Path.GetFullPath(file);
             string host;
-            if (!hostsByFile.TryGetValue(file, out host))
+            var key = (enhanced ? "+" : "-") + file;
+            if (!hostsByFile.TryGetValue(key, out host))
             {
                 host = Guid.NewGuid().ToString("N") + HostSuffix;
-                hostsByFile.Add(file, host);
+                hostsByFile.Add(key, host);
+                if (enhanced) enhancedHosts.Add(host);
                 filesByHost.Add(host, file);
             }
             return "https://" + host + "/" + ScopePrefix(host) + Uri.EscapeDataString(Path.GetFileName(file));
@@ -207,7 +126,7 @@ namespace HtmlNotes
             Uri uri;
             string host;
             var original = Path.GetFullPath(originalFile);
-            if (hostsByFile.TryGetValue(original, out host) && TryPreviewUri(previewUrl, out uri) && uri.Host == host)
+            if (TryPreviewUri(previewUrl, out uri) && filesByHost.TryGetValue(uri.Host, out host) && String.Equals(original, host, StringComparison.OrdinalIgnoreCase))
             {
                 var current = DocumentFile(original, uri);
                 if (current != null) return current;
@@ -277,6 +196,13 @@ namespace HtmlNotes
                                 "script-src 'unsafe-inline' " + origin + "; style-src 'unsafe-inline' " + origin + "; " +
                                 "img-src data: blob: " + origin + "; font-src data: " + origin + "; " +
                                 "media-src blob: " + origin + "; connect-src " + origin;
+                            // Enhanced frames stay sandboxed and retain a unique, opaque origin.
+                            // Permit HTTPS resources and fetch, not access to native editor messages.
+                            if (enhancedHosts.Contains(uri.Host))
+                                policy = "default-src 'none'; base-uri 'none'; form-action 'none'; " +
+                                    "script-src 'unsafe-inline' 'wasm-unsafe-eval' https: blob:; style-src 'unsafe-inline' https:; " +
+                                    "img-src data: blob: https:; font-src data: https:; media-src blob: https:; " +
+                                    "connect-src https: wss:; worker-src blob: https:";
                             args.Response = Serve(document, "text/html", "Content-Security-Policy: " + policy + "\r\n");
                             return;
                         }
@@ -285,7 +211,7 @@ namespace HtmlNotes
                     {
                         var segments = ReadSegments(uri, false);
                         string contentType;
-                        if (segments != null && ResourceTypes.TryGetValue(Path.GetExtension(segments[segments.Length - 1]), out contentType))
+                        if (segments != null && (enhancedHosts.Contains(uri.Host) || !new[]{".json",".csv",".wasm",".gltf",".glb"}.Contains(Path.GetExtension(segments[segments.Length - 1]).ToLowerInvariant())) && ResourceTypes.TryGetValue(Path.GetExtension(segments[segments.Length - 1]), out contentType))
                         {
                             var localPath = FindResource(Path.GetDirectoryName(file), segments);
                             if (localPath != null)

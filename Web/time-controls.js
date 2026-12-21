@@ -240,7 +240,7 @@ window.TimeControls = class TimeControls {
       tag((m.recording?'分步录制':'节点预览')+' · '+t.name+' / '+(m.recording?.name||n.name));
       if(m.recording)btn('录入下一节点',()=>m.record());
       if(this.c.selection.size){
-        btn('显隐 H',()=>m.hide(this.c.objects.filter(o=>this.c.selection.has(o.id))));
+        btn('显隐 H',()=>m.hide(this.c.selectedObjects()));
         btn('强调',()=>this.effects());
       }
       btn(m.recording?'结束':'返回笔记',()=>m.stop());

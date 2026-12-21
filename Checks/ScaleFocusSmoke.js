@@ -61,12 +61,15 @@
     key('z');finish();check(view()===start,'Repeated Z on selection did not restore original view');
     key('Escape');
     move(c.containers.windows.get(a.id).frame,230,70);
-    key('z');finish();centered(host);
+    key('z');finish();check(!c.activeFocus(),'hover must not arm focus');
+    c.selectObject(a,false);c.renderWorld();
+    key('z');finish();centered(a);
     const sheetView = view();
     move(c.items.get(inner.id),inner.x+5,inner.y+5);
+    c.selectObject(inner,false);c.renderWorld();
     key('z');finish();centered(inner);
     key('Z',{shiftKey:true});finish();
-    check(view()===sheetView,'Shift+Z skipped parent sheet');
+    check(view()===sheetView,'Shift+Z skipped parent selection');
     key('Z',{shiftKey:true});finish();
     check(view()===start && JSON.stringify(c.note)===saved && c.undoStack.length===priorUndo,'Focus changed page, undo or originals');
     const input = document.createElement('textarea');
@@ -79,9 +82,10 @@
     c.zoomBy(.05);
     a.groupId=b.groupId='group';
     move(c.items.get(a.id),a.x+5,a.y+5);
+    c.selectObject(a,false);c.renderWorld();
     key('z');finish();centered({x:25,y:50,width:145,height:40});
     key('z');finish();
-    check(!c.activeFocus(),'Hover group focus');
+    check(!c.activeFocus(),'Selected group focus');
 
     const m=c.timeline;
     m.create('视野范围','order',[a.id,b.id],false);

@@ -41,13 +41,17 @@
     const r=shape('r',20,40);
     r.richText={runs:[{start:0,end:1,style:{fontSize:15,bold:true}},{start:1,end:2,style:{fontSize:19}}]};
     reset(layer('outer',r,shape('s',220,40)));
-    select('s');
+    select();
     wheel(item('r'));
+    near(r.width,100,'hover alone must not transform');
+    check(!c.undoStack.length,'empty selection must not create an undo entry');
+    select('r');
+    wheel(item('s'));
     near(r.x,15,'center x');near(r.y,37,'center y');
     near(r.richText.runs[0].style.fontSize,16.5,'fractional font');
     near(parseFloat(getComputedStyle(item('r').querySelector('.rich-line span')).fontSize),16.5,'rendered font');
-    near(obj('s').width,100,'hover must beat unrelated selection');
-    wheel(item('r'));
+    near(obj('s').width,100,'hover must not override selection');
+    wheel(area);
     check(c.undoStack.length===1,'coalesce wheel burst');
     c.history();
     near(obj('r').width,100,'undo burst');
@@ -82,9 +86,12 @@
     percent(200);
     near(host.width,200,'entry');near(host.container.x,300,'stationary sheet');near(child.x,380,'stationary child');
     wheel(c.containers.windows.get('host').frame);
-    near(host.width,200,'expansion does not affect entry');
-    near(host.container.width,330,'sheet width');near(host.container.x,285,'sheet origin');
-    near(child.x,373,'child position');near(leaf.x,802,'hidden nested position');
+    near(host.width,220,'hovered sheet does not override selected entry');
+    near(host.container.width,300,'shallow selection must not transform sheet');
+    c.scaling.descendants.checked=true;
+    wheel(area);
+    near(host.container.width,330,'sheet width');near(host.container.x,315,'sheet origin');
+    near(child.x,403,'child position');near(leaf.x,832,'hidden nested position');
     near(leaf.width,110,'nested scaled once');
     select('host','other');
     check(c.scaling.descendants.checked,'multi defaults to deep');
@@ -131,10 +138,14 @@
       reset(layer('p',shape('one',50,50)),layer('q',shape('two',100,200)));
       c.pageList.querySelector('.page-select').click();
       wheel(toolbar);
-      near(obj('one').width,110,'group via toolbar');near(obj('two').width,110,'second layer via toolbar');
+      wheel(c.pageList.querySelector('[data-layer-id=p] .layer-row'));
+      near(obj('one').width,100,'unselected layer members');near(obj('two').width,100,'unselected group members');
+      c.selectLayerObjects();
+      wheel(toolbar);
+      near(obj('one').width,110,'explicit selection via toolbar');near(obj('two').width,110,'second layer via toolbar');
       wheel(c.pageList.querySelector('[data-layer-id=p] .layer-row'));
       near(obj('one').width,121,'layer name wheel');
-      near(obj('two').width,110,'other layer unchanged');
+      near(obj('two').width,121,'hovered layer must not narrow selection');
     }
     document.documentElement.dataset.scalingSmoke='pass';
   } catch(e) {document.documentElement.dataset.scalingSmoke=e.stack||e.message;}

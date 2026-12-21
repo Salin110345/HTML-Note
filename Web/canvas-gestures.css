@@ -82,3 +82,28 @@
 .anchor-marker:hover, .anchor-marker.anchor-hot { background: var(--connector-guide); }
 .canvas-guide path.connector-centers { stroke-width: 2; }
 .line-occluded > .line-label { visibility: hidden; }
+.canvas-object.line-snap-target.shape-object > svg > path:not(.fill-hit) {
+  filter: drop-shadow(0 0 2px var(--selection-accent));
+  stroke: var(--selection-accent);
+}
+.canvas-object.line-snap-target:not(.shape-object) { outline: 2px solid var(--selection-accent); }
+.anchor-marker.anchor-secondary { opacity: .5; }
+.anchor-marker.anchor-hot { opacity: 1; z-index: 2; }
+.line-target-label {
+  position: absolute; max-width: min(42%, 25em); padding: 2px 7px; border-radius: 4px;
+  pointer-events: none; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+  color: var(--selected-text); background: var(--selected-background);
+  border: 1px solid var(--selection-accent); font-size: var(--ui-caption-size);
+}
+.line-edit-bar { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
+.line-edit-bar button { font-size: inherit; padding: 2px 5px; white-space: nowrap; min-height: 1.9em; }
+[data-line-insert][aria-pressed="true"] { background: var(--selected-background); color: var(--selected-text); }
+.canvas.line-adding, .canvas.line-adding :is(.connector-hit,.connector-point,.line-label,.canvas-object) { cursor: crosshair !important; }
+.canvas.line-adding .attachment-html-frame { pointer-events: none; }
+.line-insert-preview {
+  pointer-events: none; position: absolute; z-index: 5;
+  transform: translate(-50%, -50%); width: 14px; height: 14px;
+  background: var(--connector-guide); border-radius: 50%;
+  border: 2px solid var(--canvas-chrome-background); box-shadow: 0 0 0 1px var(--connector-guide);
+}
+.object-actions:has([data-line-insert]) { flex-wrap: wrap; max-width: calc(100% - 8px); }

@@ -83,7 +83,7 @@ namespace HtmlNotes
         {
             if (host.Workspace == null || String.IsNullOrEmpty(path)) return;
             foreach (var tab in host.Workspace.TabContents.OfType<NoteWindow>())
-                if (tab != this && tab.editorReady && !tab.IsDisposed)
+                if (tab != this && !tab.IsHome && tab.editorReady && !tab.IsDisposed)
                     try { tab.Send(new { @event = "source-updated", path = path }); }
                     catch (InvalidOperationException) { }
                     catch (System.Runtime.InteropServices.COMException) { }

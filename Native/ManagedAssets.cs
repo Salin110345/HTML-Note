@@ -54,6 +54,10 @@ internal static partial class NoteFiles
             case "pdf": return "Pdf";
             case "docx": return "Docx";
             case "html": return "Html";
+            case "code": return "Code";
+            case "text": return "Text";
+            case "table": return "Table";
+            case "xmind": return "Xmind";
             default: throw new InvalidDataException("无法识别附件类型。");
         }
     }
@@ -241,6 +245,7 @@ internal static partial class NoteFiles
         if (String.IsNullOrEmpty(source)) throw new InvalidOperationException("请选择要装载的文件。");
         source = Path.GetFullPath(source);
         var kind = AttachmentKind(source);
+        if (kind == "text" || kind == "code" || kind == "table") DecodeSource(source);
         using (File.Open(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { }
         var name = Path.GetFileName(source);
         var reference = Object.Equals(Get(args, "reference"), true);
@@ -278,18 +283,20 @@ internal static partial class NoteFiles
 
     // A selection sent by WebView cannot turn arbitrary relative or absolute paths into
     // copyable managed files. Accept attachments from the source snapshot or this session.
-    private static void ValidateSourceSelection(string source, Data selection)
+    private static void ValidateSourceSelection(string source, Data selection, Dictionary<Data, string> cutFiles = null)
     {
         var managed = AssetAttachments(selection).Where(IsManagedAsset).ToList();
         if (managed.Count == 0 || String.IsNullOrEmpty(source)) return;
         var document = Read(source);
         if (document == null) throw new InvalidDataException("复制附件需要有效的来源笔记。");
-        var known = new HashSet<string>(AssetAttachments(Child(document, "note")).Where(IsManagedAsset)
-            .Select(a => Str(a, "ref")), FileComparer);
+        var saved = AssetAttachments(Child(document, "note")).Where(IsManagedAsset).ToList();
+        var known = new HashSet<string>(saved.Select(a => Str(a, "ref")), FileComparer);
+        var trusted = new HashSet<string>(saved.Select(AssetKey), FileComparer);
         lock (CreatedAssets)
         {
             HashSet<string> created;
             CreatedAssets.TryGetValue(source, out created);
+            if (created != null) trusted.UnionWith(created);
             foreach (var attachment in managed)
             {
                 var reference = Str(attachment, "ref");
@@ -297,6 +304,26 @@ internal static partial class NoteFiles
                 if (created != null && IsOwned(source, attachment) && created.Contains(AssetKey(attachment))) continue;
                 throw new InvalidOperationException("来源笔记没有该附件，请刷新后再试。");
             }
+        }
+        if (cutFiles == null) return;
+        // Cutting the last instance can already have recycled its file. A
+        // replacement at the live filename must never become the paste source.
+        // Read the editor's journal under the source lock, without changing its
+        // recovery state, and only accept a verified instance of the same asset.
+        var moves = Children(ReadAssetData(JournalPath(source)), "moves")
+            .Where(r => !String.IsNullOrEmpty(Str(r, "id"))).ToLookup(r => Str(r, "id"));
+        foreach (var item in managed)
+        {
+            if (!IsOwned(source, item)) continue;
+            var row = moves[Str(item, "assetId")].FirstOrDefault(r => SameAsset(r, item));
+            if (row == null) continue;
+            if (Object.Equals(Get(row, "moving"), true)) throw new IOException("来源附件正在移动，请稍后重试。");
+            if (!Object.Equals(Get(row, "trashed"), true)) continue;
+            var hash = Str(row, "binHash");
+            var file = RowPath(source, row, true);
+            if (!trusted.Contains(AssetKey(item)) || String.IsNullOrEmpty(hash) || hash != BundleHash(file, Str(item, "kind")))
+                throw new IOException("无法核对剪切时的附件，请在来源笔记中撤销剪切后再复制。");
+            cutFiles.Add(item, file);
         }
     }
 
@@ -307,12 +334,18 @@ internal static partial class NoteFiles
         var note = CopyModel(Get(args, "note"));
         if (!FileComparer.Equals(source, path) || Object.Equals(Get(args, "reference"), true))
             ExcludeEmbeddedTimelines(note);
-        ValidateSourceSelection(source, note);
         var created = new List<string>();
         try
         {
-            CopyActiveAssets(source, CopyTarget(path, owner), note, created, String.IsNullOrEmpty(path),
-                Object.Equals(Get(args, "reference"), true));
+            var reference = Object.Equals(Get(args, "reference"), true);
+            var clipboard = !reference && !String.IsNullOrEmpty(source) && !FileComparer.Equals(source, path);
+            using (clipboard ? OpenSaveLock(source) : null)
+            {
+                var cutFiles = clipboard ? new Dictionary<Data, string>() : null;
+                ValidateSourceSelection(source, note, cutFiles);
+                CopyActiveAssets(source, CopyTarget(path, owner), note, created, String.IsNullOrEmpty(path),
+                    reference, cutFiles: cutFiles);
+            }
             if (String.IsNullOrEmpty(path)) RecordDraftCopies(owner, created);
             return Obj("note", note);
         }
@@ -324,7 +357,7 @@ internal static partial class NoteFiles
     }
 
     private static void CopyActiveAssets(string sourcePath, string destination, Data note, List<string> created,
-        bool draft, bool asReference, bool detached = false)
+        bool draft, bool asReference, bool detached = false, Dictionary<Data, string> cutFiles = null)
     {
         var copies = new Dictionary<string, Data>(FileComparer);
         var pictures = new Dictionary<string, string>(FileComparer);
@@ -332,14 +365,16 @@ internal static partial class NoteFiles
         {
             if (!IsManagedAsset(attachment)) continue;
             var token = Str(attachment, "pendingData");
-            var source = token == null ? ResolveAttachment(sourcePath, attachment) : null;
+            string source = null;
+            var cut = cutFiles != null && cutFiles.TryGetValue(attachment, out source);
+            if (!cut) source = token == null ? ResolveAttachment(sourcePath, attachment) : null;
             var key = source ?? token;
             Data copied;
             if (!copies.TryGetValue(key, out copied))
             {
                 var reference = asReference || Object.Equals(Get(attachment, "reference"), true);
                 // Keep a user-named Markdown and a draft already created in the final directory.
-                var keepName = source != null && !asReference && !draft && Str(attachment, "kind") == "markdown"
+                var keepName = !cut && source != null && !asReference && !draft && Str(attachment, "kind") == "markdown"
                     && (String.IsNullOrEmpty(sourcePath) || (UsedNumber(source, LoadPrefix) == 0 && UsedNumber(source, ReferencePrefix) == 0));
                 var preferred = keepName ? Path.GetFileName(source) : null;
                 // An export never takes ownership of the draft's live Markdown.

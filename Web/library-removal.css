@@ -1,0 +1,14 @@
+.lib-menu .lib-delete {
+  color:var(--error-text);
+  margin-top:.3em;
+  padding-top:.65em;
+  border-top:1px solid var(--border-color);
+}
+.lib-menu .lib-delete:hover {
+  color:var(--error-text);
+  background:color-mix(in srgb,var(--error-text) 10%,var(--popup-background));
+}
+.lib-dialog:has(p:not(:only-child)):not(:has(input,select)) {width:36em}
+.lib-dialog p {max-height:50vh;overflow:auto;user-select:text;padding-right:.5em}
+.lib-dialog .lib-danger {border-color:var(--error-text)}
+.lib-dialog .lib-danger:hover {background:color-mix(in srgb,var(--error-text) 10%,var(--dialog-background))}

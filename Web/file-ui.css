@@ -112,3 +112,80 @@
 .markdown-link { color: var(--primary-background); text-decoration: underline dotted; }
 .markdown-rendered table, .docx-rendered table { border-collapse: collapse; margin-bottom: .6em; }
 .markdown-rendered td, .markdown-rendered th, .docx-rendered td, .docx-rendered th { border: 1px solid var(--divider-color); padding: 3px 5px; }
+
+/* Actions float outside the content flow. Hovering across documents never
+   reflows text, so a selected range remains anchored while showing controls. */
+.shape-object[data-type="roundedRectangle"] .frame-content { border-radius: 9% / 10%; overflow:hidden; }
+.frame-content > .frame-attachment-actions {
+  position:absolute; top:2px; right:2px; z-index:5; max-width:calc(100% - 4px);
+  flex-wrap:nowrap; overflow:auto; scrollbar-width:thin; background:var(--canvas-chrome-background);
+  border-radius:5px; box-shadow:0 1px 3px #0002; opacity:.76;
+}
+.frame-content > .frame-attachment-actions:hover { opacity:1; }
+.frame-content:has(.html-active) > .frame-attachment-actions { display:none; }
+.frame-content:has(.html-active) { outline:2px solid var(--selection-accent); }
+.frame-content .attachment-preview-html:has(iframe:not(.html-active)) { cursor:pointer; }
+.attachment-html-frame:not(.html-active) { pointer-events:none; }
+.canvas:not([data-mode="normal"]) .attachment-html-frame { pointer-events:none; }
+.canvas[data-mode="normal"] .attachment-preview article,
+.canvas[data-mode="normal"] .attachment-preview article * { user-select:text; cursor:text; }
+.canvas[data-mode="normal"] .attachment-preview article :is(button,summary) { cursor:pointer; }
+.markdown-rendered,.docx-rendered { padding:3px 5px; }
+.markdown-rendered .math-display { display:block; overflow-x:auto; overflow-y:hidden; }
+.markdown-rendered .katex-display { margin:.35em auto; }
+.markdown-rendered .katex { font-size:1.08em; }
+.markdown-editor-open { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.markdown-editor-open > .markdown-inline-editor { flex:1 1 auto; min-height:0; }
+.source-table { overflow:visible; }
+.source-table table { border-collapse:collapse; min-width:100%; }
+.source-table td,.source-table th { border:1px solid var(--divider-color); padding:3px 6px; white-space:pre; text-align:left; }
+.source-table th { position:sticky; top:0; background:var(--preview-detail-background); }
+.xmind-tree { padding:6px; }
+.xmind-tree .topic { margin:4px 0 4px .8em; border-left:1px solid var(--divider-color); padding-left:.7em; }
+.xmind-tree summary { cursor:pointer; color:var(--primary-background); }
+.source-lines { font:13px/1.5 Consolas, 'Microsoft YaHei UI', monospace; width:max-content; min-width:100%; padding:3px 0; }
+.source-line { min-height:1.5em; padding-left:5em; padding-right:6px; position:relative; white-space:pre; tab-size:4; }
+.source-line::before, .source-row::before { position:absolute; left:0; width:3.8em; text-align:right; color:var(--muted-text); opacity:.7; user-select:none; }
+.source-line::before { content:attr(data-source-line); }
+.source-line:hover { background:var(--preview-detail-background); }
+.source-fold { position:absolute; left:3.9em; top:0; font-size:1em; padding:0; border:0; color:inherit; min-height:0; line-height:1.4; background:none; }
+.source-fold::before { content:'▾'; }
+.source-fold[aria-expanded=false]::before { content:'▸'; }
+.source-k { color:color-mix(in srgb,#8241d8 74%,currentColor); }
+.source-s { color:color-mix(in srgb,#b35520 70%,currentColor); }
+.source-c { color:color-mix(in srgb,#248864 70%,currentColor); }
+.source-n { color:color-mix(in srgb,#316ee7 75%,currentColor); }
+.source-tools,.source-search:not([hidden]) {
+  display:flex; gap:4px; flex:0 0 auto; align-items:center; padding:1px; overflow:auto;
+  white-space:nowrap; scrollbar-width:thin; font-size:var(--ui-caption-size);
+}
+.source-tools button,.source-search button { font-size:inherit; padding:1px 5px; white-space:nowrap; }
+.source-tools button[aria-pressed=true] { background:var(--selected-background); }
+.source-search input { width:8em; min-width:5em; background:var(--input-background); color:var(--input-text); border:1px solid var(--divider-color); }
+.source-editor { position:relative; flex:1 1 auto; min-height:0; background:var(--input-background); }
+.source-editor .markdown-inline-editor,.source-overlay {
+  position:absolute; margin:0; top:0; left:0; box-sizing:border-box; border:none;
+  padding:4px 4px 4px 5em; font:14px/1.5 Consolas, 'Microsoft YaHei UI',monospace;
+  font-variant-ligatures:none; text-align:left; tab-size:4; white-space:pre; overflow-wrap:normal;
+}
+.source-editor.wrapped :is(.markdown-inline-editor,.source-overlay) { white-space:pre-wrap; overflow-wrap:break-word; }
+.source-editor .markdown-inline-editor { background:transparent; color:transparent; caret-color:var(--input-text); overflow:auto; white-space:pre; }
+.source-editor .markdown-inline-editor::selection { background:color-mix(in srgb, var(--selection-accent) 32%, transparent); color:transparent; }
+.source-overlay { pointer-events:none; overflow:hidden; color:var(--input-text); counter-reset:source; }
+.source-row { min-height:1.5em; counter-increment:source; }
+.source-row::before { content:counter(source); }
+.source-editor:is(.source-heavy,.composing) .source-overlay { visibility:hidden; }
+.source-editor:is(.source-heavy,.composing) .markdown-inline-editor { color:var(--input-text); }
+.canvas.locate-attachment :is(.frame-attachment-actions,.resize-handle,.anchor-marker,.object-actions),
+.canvas.locate-attachment :is(.frame-attachment-actions,.object-actions) * { pointer-events:none!important; }
+.canvas-object:has(> .frame-content.inline-expanded) { z-index:2147483645!important }
+.canvas-object.loaded-frame > .frame-content.inline-expanded {
+  width:var(--edit-w)!important; height:var(--edit-h)!important;
+  inset:var(--edit-y) auto auto var(--edit-x); transform:scale(var(--edit-scale))!important;
+  box-sizing:border-box; padding:6px; border-radius:8px;
+  outline:2px solid var(--selection-accent); background:var(--popup-background);
+  box-shadow:0 7px 28px color-mix(in srgb,var(--shadow-color) 26%,transparent);
+}
+.canvas-object > .frame-content:has(.markdown-editor-open) { border-radius:4px; }
+.canvas[data-mode="draw"] .markdown-inline-editor {cursor:text;}
+

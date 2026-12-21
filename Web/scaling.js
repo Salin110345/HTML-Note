@@ -37,7 +37,7 @@ window.NoteScaling = class NoteScaling {
     input.id = label.htmlFor = 'object-property-scale';
     input.type = 'text';
     input.inputMode = 'decimal';
-    input.title = '输入相对百分比，回车确认。也可以按住 Alt 滚动滚轮';
+    input.title = '输入相对百分比，回车确认。按住 Alt 滚动滚轮可缩放已选组件';
     input.value = '100';
     const preset = this.presets = node('select');
     preset.id = 'object-property-scale-preset';
@@ -105,32 +105,7 @@ window.NoteScaling = class NoteScaling {
 
   selection() {
     const c = this.c;
-    return { roots:c.objects.filter(o => c.selection.has(o.id)), deep:this.descendants.checked };
-  }
-
-  target(element) {
-    const c = this.c;
-    const row = element.closest('.layer-tree-row[data-layer-id], .page-row[data-page-id]');
-    if (row) {
-      const layer = c.containers.allLayers().find(l => l.id === row.dataset.layerId);
-      const layers = layer ? c.layerBatch(layer) : row.dataset.pageId === c.page.id ? c.page.layers : [];
-      return {roots:c.layerObjectsForScale(layers),deep:true};
-    }
-    if (element.closest('.tools-panel,.object-properties-dialog')) {
-      if (c.selection.size) return this.selection();
-      if (c.hasExplicitLayerSelection()) return {roots:c.layerObjectsForScale(),deep:true};
-      return;
-    }
-    if (!c.elements.canvas.contains(element) || element.closest('.object-actions,.canvas-footer,.container-side')) return;
-    const frame = element.closest('.container-window');
-    if (frame) return {sheet:c.getObject(frame.dataset.containerId), roots:[], deep:true};
-    const handle = element.closest('.resize-handle,.connector-point,.line-label-handle');
-    if (handle && c.selection.size) return this.selection();
-    const o = c.targetObject(element);
-    if (!o) return;
-    if (c.selection.has(o.id)) return this.selection();
-    const roots = o.groupId ? c.visibleObjects.filter(i => i.groupId === o.groupId) : [o];
-    return {roots, deep:roots.length > 1};
+    return {roots:c.selectedObjects(), deep:this.descendants.checked};
   }
 
   bounds({sheet,roots}) {
@@ -168,7 +143,6 @@ window.NoteScaling = class NoteScaling {
       if (!groups.has(o.groupId) || roots.includes(o)) continue;
       const label = blocked(owners.get(o));
       if (label) return stop(label);
-      if (c.isObjectVisible(o)) roots.push(o);
     }
     const moving = new Set(roots);
     const sheets = new Set();
@@ -199,8 +173,11 @@ window.NoteScaling = class NoteScaling {
     const items = [...moving].map(o=>[o,{...o}]);
     const frames = [...sheets].map(host=>[host,{...host.container}]);
     const extents = [...items,...frames].map(([,old])=>old.displayScale || 1);
+    const before = structuredClone(c.note);
+    const range = !sheet && c.ranges?.range ? structuredClone(c.ranges.range) : null;
+    if (range) c.ranges.remember(before);
     return {
-      before:structuredClone(c.note), items, frames, sheets, box, factor:1,
+      before, range, items, frames, sheets, box, factor:1,
       min:.001 / Math.min(...extents), max:1000 / Math.max(...extents),
       origin:{x:origin?.x??0,y:origin?.y??0},
       center:{x:(box.left+box.right)/2,y:(box.top+box.bottom)/2}
@@ -261,6 +238,10 @@ window.NoteScaling = class NoteScaling {
       f.dx = f.x-host.x;
       f.dy = f.y-host.y;
     }
+    if (plan.range && this.c.ranges.range) {
+      const r = plan.range.rect;
+      this.c.ranges.range.rect = {x:x(r.x), y:y(r.y), width:r.width*k, height:r.height*k};
+    }
     this.c.renderWorld();
   }
 
@@ -272,19 +253,15 @@ window.NoteScaling = class NoteScaling {
   wheel(event) {
     const c = this.c;
     if (!event.altKey || !event.deltaY) { this.endWheel(); return; }
-    if (!c.page || !event.target.closest('#canvas,.tools-panel,.layers,.object-properties-dialog')) return;
+    if (!c.page || c.inLibrary(event) || !event.target.closest('#canvas,.tools-panel,.layers,.object-properties-dialog,.topbar')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (c.pointer || c.timeline.interactive) return;
+    if (c.pointer || c.timeline.interactive || !c.selection.size || c.attachments?.inline) return;
     c.stopFocusAnimation?.();
-    const scope = this.target(event.target);
-    if (!scope) return;
+    const scope = this.selection();
+    if (!scope.roots.length) return;
     if (c.edit) c.closeTextEditor();
-    if (!scope.sheet && !scope.roots.length) {
-      c.notifyBlocked('请选择包含可编辑组件的图层。');
-      return;
-    }
-    const key = JSON.stringify([scope.sheet?.id,scope.deep,scope.roots.map(o=>o.id)]);
+    const key = JSON.stringify([scope.deep,scope.roots.map(o=>o.id)]);
     const delta = -Math.sign(event.deltaY) * Math.max(1, Math.round(Math.abs(event.deltaY) / (event.deltaMode ? 3 : 120)));
     let burst = this.burst;
     if (burst?.key !== key || burst.page !== c.page || c.undoStack.at(-1) !== burst.plan.before) {
@@ -383,6 +360,7 @@ window.NoteScaling = class NoteScaling {
     c.suppressClick = true;
     if (cancelled) {
       c.note = pointer.original;
+      if (pointer.plan.range) c.ranges.range = pointer.plan.range;
       c.render();
     } else {
       if (event) this.drag(pointer, event);

@@ -859,6 +859,8 @@
     scaleStep.append(element('span', '', '组件等比缩放步长'), scaleStepNumber, element('span', 'settings-unit', '% · Alt + 滚轮'));
     const sample = element('div', 'settings-sample');
     sample.append(element('strong', '', '图层 1'), element('span', '', '文字示例 Aa 123，。！？'));
+    body.append(window.ModeHint.options());
+    if (window.buildHtmlOptions) body.append(window.buildHtmlOptions());
     body.append(buildThemeControls(), size, buildBackgroundControls(), scaleStep, textSize, sample, buildMotionControls(),
       element('p', 'settings-instruction', '点击色块选色，或输入 HEX 与 RGB。'));
 

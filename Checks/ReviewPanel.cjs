@@ -1,0 +1,80 @@
+'use strict';
+const path=require('path'),{pathToFileURL}=require('url'),assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+(async()=>{
+  const edge=await chromium.launch({channel:'msedge',headless:true,args:['--disable-background-networking','--disable-sync','--no-first-run']});
+  try{
+    const page=await edge.newPage({viewport:{width:1430,height:915},offline:true});
+    const errors=[];
+    page.on('pageerror',e=>{console.error(e);errors.push(e.message)});
+    const click=label=>page.getByRole('button',{name:label,exact:true}).first().click();
+    const input=(selector,value)=>page.locator(selector).fill(value);
+    page.setDefaultTimeout(3000);
+    await page.goto(pathToFileURL(path.join(path.resolve(process.argv[2]||path.join(__dirname,'..')),'Web/index.html')).href);
+    await page.evaluate(()=>{
+      $('collapse-file-directory').click();
+      const note=emptyNote(),pg=note.pages[0];
+      const a={id:'a',type:'rectangle',x:75,y:175,width:231,height:110,exactBounds:true,stroke:'#286654',fill:'#ffffff',text:'测量像素距离',fontSize:24},
+       b={...a,id:'b',x:482,text:'换算实际长度'};
+      const link={...NoteGeometry.drawLine('arrow',NoteGeometry.center(a),NoteGeometry.center(b)),id:'ab',stroke:'#286654',text:'× 标定系数'};
+      pg.name='从图像读出实际长度';pg.layers[0].name='测量步骤';pg.layers[0].objects=[a,b,link];
+      openDocument({path:'C:\\示例\\显微测量.html',note});
+      window.cm=canvas.comments;window.r=canvas.review;
+    });
+    const area=await page.locator('#canvas').boundingBox();
+    const comment=async(text,rect)=>{
+      await page.keyboard.press('b');
+      await page.mouse.move(area.x+rect[0],area.y+rect[1]);await page.mouse.down();
+      await page.mouse.move(area.x+rect[2],area.y+rect[3],{steps:6});await page.mouse.up();
+      await input('.cm-editor',text);await page.keyboard.press('Control+Enter');
+    };
+    await comment('换镜头之后，需要重新标定吗？',[471,164,726,296]);
+    await comment('两端要选在同一条刻度线上吗？',[65,164,317,296]);
+    await page.evaluate(()=>{cm.entries()[1].comment.origin='ai';cm.entries()[0].comment.dy=169;cm.entries()[0].comment.dx=8;cm.entries()[1].comment.dy=-122;cm.entries()[1].comment.dx=17;cm.render()});
+    await click('批注管理');
+    await page.locator('.review-hit').first().click();
+    await click('保留并核对');
+    await page.waitForFunction(()=>cm.entries().some(v=>v.comment.checked&&!v.comment.resolved));
+    await click('回复');await input('.cm-fallback','可对照两次拍摄的标尺。');await page.keyboard.press('Control+Enter');
+    await page.waitForFunction(()=>cm.entries().some(v=>v.comment.replies.length&&!v.comment.checked));
+    await click('解决');
+    await page.waitForFunction(()=>cm.entries().some(v=>v.comment.resolved&&!v.comment.checked));
+    await click('逐条核对');
+    await page.waitForFunction(()=>cm.inspection&&r.session.keys.length===2);
+    await click('保留并继续');
+    await page.waitForFunction(()=>r.session.at===1);
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(()=>r.session.at===0);
+    console.log('PASS review actions, replies including Ctrl+Enter, independent check/resolve, next and previous');
+    await click('结束');
+    await input('.review-controls input[type=search]','刻度');
+    assert.equal(await page.locator('.review-hit').count(),1);
+    await input('.review-controls input[type=search]','');
+    await page.evaluate(async()=>{
+      r.search.value='';r.draw();r.select(r.rows[0]);
+      r.call=async(method,args)=>{if(method==='reviewExport')window.md=args.text};
+      await r.export();
+    });
+    assert(await page.evaluate(()=>md.includes('刻度')&&md.includes('镜头')&&md.includes('标尺')));
+    await page.mouse.move(400,33);await page.waitForTimeout(205);
+    if(process.argv[3])await page.screenshot({path:process.argv[3]});
+    await page.locator('.review-hit').first().click({button:'right'});
+    await page.locator('.review-menu button').filter({hasText:'定位'}).first().click();
+    await page.waitForFunction(()=>cm.inspection);
+    await click('返回视野');
+    await page.locator('.review-controls summary').click();
+    await page.locator('select[aria-label="批注来源"]').selectOption('ai');
+    assert.equal(await page.locator('.review-hit').count(),1);
+    await page.getByLabel('隐藏画布上的 AI 批注').check();
+    assert.equal(await page.locator('.cm-bubble').count(),1);
+    await page.locator('select[aria-label="画布批注显示"]').selectOption('hidden');
+    assert.equal(await page.locator('.cm-bubble').count(),0);
+    assert.equal(await page.locator('.review-hit').count(),1);
+    console.log('PASS search, AI filter, global display modes, source list, context locate, return view, Markdown content');
+    await click('设置');
+    assert(await page.locator('#appearance-settings .hint-settings').count());
+    assert.strictEqual(await page.locator('#appearance-settings .review-range').count(),0);
+    assert.deepEqual(errors,[]);
+    console.log('PASS settings, no page errors');
+  }finally{await edge.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

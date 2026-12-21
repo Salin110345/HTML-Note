@@ -19,6 +19,7 @@ const canvas = new window.NoteCanvas({
   const wasClean = revision === savedRevision;
   revision += 1;
   canvas.assets?.reconcile();
+  canvas.review?.schedule();
   if (wasClean && native) callHost('dirty', { value: true }).catch(() => {});
   if (!saving) displayStatus('有未保存的更改');
 });
@@ -33,6 +34,11 @@ canvas.attachments = attachments;
 canvas.assets = new window.NoteAssetSession(canvas, attachments, callHost);
 canvas.references = new window.NoteReferences(canvas, attachments, callHost);
 canvas.aiLayers = new window.NoteAiLayers(canvas, callHost);
+canvas.comments = new NoteComments(canvas);
+canvas.ranges = new SelectionRangeController(canvas);
+canvas.modeHint = new ModeHint(canvas);
+canvas.review = new ReviewPanel(canvas,callHost,displayStatus);
+window.library = new NoteLibrary(callHost);
 
 function callHost(method, args = {}, additionalObjects) {
   if (!native) return Promise.reject(new Error('请在 Windows 画布笔记应用中打开。'));
@@ -60,6 +66,8 @@ function emptyNote() {
 }
 
 function openDocument(data) {
+  window.library.activate(!!data.home);
+  if(data.home){document.title='首页 — 画布笔记';return;}
   NoteColorEditor.finishAll(false);
   canvas.closeTextEditor();
   documentData = { ...data };
@@ -93,7 +101,7 @@ function displayStatus(text, error = false) {
 }
 
 function hasChanges() {
-  return revision !== savedRevision || Boolean(canvas.edit?.announced);
+  return revision !== savedRevision || Boolean(canvas.edit?.announced || canvas.comments?.dirty);
 }
 
 function displaySavedState() {
@@ -201,12 +209,19 @@ function startRenameNote() {
 }
 
 function commitInlineEditors() {
+  canvas.comments?.finish();
   NoteColorEditor.finishAll(true);
   canvas.objectProperties.commitEdits();
   canvas.closeTextEditor();
 }
 
 native?.addEventListener('message', ({ data }) => {
+  if (data?.event === 'libraryRemoveInHome') { window.library.startInHome(data.paths); return; }
+  if (data?.event === 'libraryChanged') { window.library.external(data); return; }
+  if (data?.event === 'libraryFocus') { if(window.library.home)window.library.refresh();return; }
+  if (data?.event === 'libraryNoteRenamed') {
+    applyRenamedPath(data.result);displayDocumentName();displaySavedState();return;
+  }
   if (data?.event === 'document') {
     openDocument(data.data);
     return;
