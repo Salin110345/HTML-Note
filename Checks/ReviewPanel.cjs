@@ -23,10 +23,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
     });
     const area=await page.locator('#canvas').boundingBox();
     const comment=async(text,rect)=>{
-      await page.keyboard.press('b');
+      if(!await page.evaluate(()=>canvas.mode==='comment'))await page.keyboard.press('b');
       await page.mouse.move(area.x+rect[0],area.y+rect[1]);await page.mouse.down();
       await page.mouse.move(area.x+rect[2],area.y+rect[3],{steps:6});await page.mouse.up();
-      await input('.cm-editor',text);await page.keyboard.press('Control+Enter');
+      await input('.cm-draft',text);await page.keyboard.press('Control+Enter');
     };
     await comment('换镜头之后，需要重新标定吗？',[471,164,726,296]);
     await comment('两端要选在同一条刻度线上吗？',[65,164,317,296]);

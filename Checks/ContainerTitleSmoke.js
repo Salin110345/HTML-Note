@@ -41,27 +41,28 @@
     page.activeLayerId = 'root';
     c.setNote(note);
     const side = rect('.container-side'), icon = rect('.container-side .layer-state');
-    near(bar().height,32,'Initial title');
+    near(bar().height,22.4,'Initial title');
     check(sheet().titleHeight == null,'Opening an old note must retain automatic sizing');
     drag('.container-edge[data-edge=e]',410,0);
-    near(bar().height,32*Math.sqrt(2),'Single-axis resize');
+    near(bar().height,22.4*Math.sqrt(2),'Single-axis resize');
     drag('.container-edge[data-edge=s]',0,280);
-    near(bar().height,64,'Quadrupling area should double title height');
+    near(bar().height,44.8,'Quadrupling area should double title height');
     near(rect('.container-side').width,side.width*2,'Automatic layer panel scale',1);
     near(rect('.container-side .layer-state').height,icon.height*2,'Automatic layer icon scale',1);
-    near(bar('child').height,32,'Nested title has independent dimensions');
+    near(bar('child').height,22.4,'Nested title has independent dimensions');
     ctrl('z'); ctrl('z');
-    near(bar().height,32,'Undo two edge drags');
+    // History may fit the edited region in a smaller viewport.
+    near(bar().height/c.viewport.zoom,22.4,'Undo two edge drags');
 
     // A half-sized view gives 16 canvas units for an 8 pixel drag.
-    c.zoomBy(.5);
-    near(bar().height,16,'Viewport zoom applied once');
+    c.zoomBy(.5/c.viewport.zoom);
+    near(bar().height,11.2,'Viewport zoom applied once');
     const before = bar().top, depth = c.undoStack.length;
     drag('.container-divider',12,8);
-    near(bar().height,24,'Manual thickness at half zoom');
+    near(bar().height,19.2,'Manual thickness at half zoom');
     near(bar().top,before,'Top edge must stay fixed');
-    near(sheet().titleHeight,48,'Store manual height in world units');
-    near(rect('.container-side').width,side.width*.75,'Layer panel follows manual thickness',1);
+    near(sheet().titleHeight,38.4,'Store manual height in world units');
+    near(rect('.container-side').width,side.width*38.4/44.8,'Layer panel follows manual thickness',1);
     near(sheet().x,160,'Ignore horizontal pointer drift');
     near(sheet().y,116,'Content origin follows title bottom');
     near(sheet().height,280,'Preserve content height');
@@ -78,24 +79,29 @@
     near(obj('leaf').y,180,'Undo nested shift');
     check(sheet().titleHeight == null,'Undo should restore automatic mode');
     ctrl('y');
-    near(sheet().titleHeight,48,'Redo should restore manual mode');
+    near(sheet().titleHeight,38.4,'Redo should restore manual mode');
     near(obj('leaf').y,196,'Redo nested shift');
-    c.zoomBy(2);
+    c.zoomBy(1/c.viewport.zoom);
     c.setNote(JSON.parse(JSON.stringify(c.note)));
-    near(bar().height,48,'Reload should preserve manual thickness');
+    near(bar().height,38.4,'Reload should preserve manual thickness');
     const saved = JSON.stringify(c.note);
     drag('.container-divider',0,-10,true);
     check(JSON.stringify(c.note) === saved && !c.undoStack.length,'Cancelled drag changed note or undo history');
     drag('.container-edge[data-edge=se]',410,280);
-    near(bar().height,48,'Resizing must not overwrite a manual height');
+    near(bar().height,38.4,'Resizing must not overwrite a manual height');
     const originalWidth=sheet().width;
+    frame().dispatchEvent(new WheelEvent('wheel',{altKey:true,deltaY:-120,bubbles:true,cancelable:true}));
+    check(sheet().width>originalWidth,'Resized sheet lost selection on Alt wheel');
+    ctrl('z');
+    near(sheet().width,originalWidth,'Undo sheet wheel');
+    c.containers.picked=null;c.containers.highlight();
     frame().dispatchEvent(new WheelEvent('wheel',{altKey:true,deltaY:-120,bubbles:true,cancelable:true}));
     near(sheet().width,originalWidth,'Unselected sheet changed on Alt wheel');
     c.selectObject(obj('host'),false); c.renderWorld();
     c.scaling.descendants.checked=true;
     frame().dispatchEvent(new WheelEvent('wheel',{altKey:true,deltaY:-120,bubbles:true,cancelable:true}));
     check(sheet().width>820,'Alt wheel did not scale the sheet');
-    near(bar().height,48,'Manual height changed on Alt wheel');
+    near(bar().height/c.viewport.zoom,38.4,'Manual height changed on Alt wheel');
     ctrl('z');
     c.page.layers[0].locked = true;
     c.render();
@@ -107,11 +113,11 @@
     c.render();
     reset();
     check(sheet().titleHeight == null,'Double click should restore automatic mode');
-    near(bar().height,64,'Reset uses current sheet area');
+    near(bar().height/c.viewport.zoom,44.8,'Reset uses current sheet area');
     ctrl('z');
-    near(bar().height,48,'Undo title reset');
+    near(bar().height/c.viewport.zoom,38.4,'Undo title reset');
     ctrl('y');
-    near(bar().height,64,'Redo title reset');
+    near(bar().height/c.viewport.zoom,44.8,'Redo title reset');
     document.documentElement.dataset.containerTitleSmoke = 'pass';
   } catch (error) { document.documentElement.dataset.containerTitleSmoke = error.stack || error.message; }
   finally { area.setPointerCapture = capture; }

@@ -42,9 +42,13 @@
     ['时间轴', [
       ['time-accent', '节点与播放指针'], ['time-panel', '时间轴背景'], ['time-light', '关联与高亮'], ['time-ghost', '隐藏组件轮廓']
     ]],
+    ['操作记录与回溯', [
+      ['history-add', '新增与恢复'], ['history-remove', '删除与移除'], ['history-change', '修改与移动']
+    ]],
     ['画布与预览', [
       ['canvas-background', '画布背景'], ['canvas-grid-line', '网格线'], ['canvas-grid', '点阵'], ['canvas-chrome-background', '画布提示与缩放栏'],
       ['connector-guide', '绘图预览与吸附提示'], ['connector-highlight', '连线选中轮廓'],
+      ['alignment-guide', '智能对齐线'], ['ruler-guide', '标尺参考线'],
       ['binding-label', '装载与引用标签'], ['container-link', '容器连接线'],
       ['flash-glow', '连线闪光'], ['flash-core', '闪光中心'],
       ['preview-background', '文件预览背景'], ['preview-text', '文件预览文字'], ['preview-detail-background', '文档辅助背景']
@@ -103,7 +107,8 @@
   const backgroundModes = [['both', '网格＋点阵'], ['grid', '仅网格'], ['dots', '仅点阵'], ['plain', '纯色背景']];
   const backgroundDefaults = Object.freeze({
     mode: 'both', gridLineWidth: 1, gridSpacing: 20, dotDiameter: 3, dotSpacing: 20,
-    snapToGrid: true, snapToDots: true, snapToDisplayed: true,
+    snapToGrid: false, snapToDots: false, snapToDisplayed: true,
+    snapToGuides: true, snapToComponents: true, snapRange: 6, snapStroke: 1,
     autoMerge: true, firstFactor: 5, secondFactor: 20, firstThreshold: 8, secondThreshold: 4
   });
   const backgroundFields = [
@@ -112,7 +117,13 @@
     { key: 'dotDiameter', id: 'settings-dot-diameter', label: '点阵直径', css: '--canvas-dot-diameter', min: 1 },
     { key: 'dotSpacing', id: 'settings-dot-spacing', label: '点阵间隔', css: '--canvas-dot-gap', min: 5, step: 5 }
   ];
+  const assistFields = [
+    {key:'snapRange', id:'settings-snap-range', label:'吸附距离', min:1, max:50},
+    {key:'snapStroke', id:'settings-snap-stroke', label:'辅助线粗细', min:.5, max:8}
+  ];
   const backgroundSnapOptions = [
+    {key:'snapToComponents', id:'settings-snap-to-components', label:'智能对齐附近组件'},
+    {key:'snapToGuides', id:'settings-snap-to-guides', label:'吸附到参考线'},
     { key: 'snapToGrid', id: 'settings-snap-to-grid', label: '吸附到网格' },
     { key: 'snapToDots', id: 'settings-snap-to-dots', label: '吸附到点阵' }
   ];
@@ -125,6 +136,23 @@
   ];
   const defaultScaleStep = 10;
   const validScaleStep = value => Number.isInteger(value) && value >= 1 && value <= 100;
+  const performancePresets = {
+    speed:{detail:210,sheet:310,delay:240},balanced:{detail:135,sheet:210,delay:180},quality:{detail:70,sheet:110,delay:150}
+  };
+  const readingFields = {
+    titlePercent:[70,30,150,'自动栏头厚度比例','%'],imageLimit:[480,80,4096,'新图片最长边','单位'],
+    detail:[135,0,500,'简化装载预览的宽度','px'],sheet:[210,0,800,'合并小展开框的宽度','px'],
+    delay:[180,50,600,'停止移动后恢复清晰','ms']
+  };
+  function normalizeReading(r) {
+    const out={preset:Object.hasOwn(performancePresets,r?.preset)?r.preset:'balanced',fps:r?.fps===true};
+    for (const [key,[base,min,max]] of Object.entries(readingFields)) {
+      out[key]=Number.isInteger(r?.[key]) && r[key]>=min && r[key]<=max ? r[key] : performancePresets[out.preset][key] ?? base;
+    }
+    return out;
+  }
+  const readingControls = new Map();
+  let readingSignature;
   let current = readLocal();
   let revision = 0;
   let needsWrite = localPending();
@@ -185,10 +213,16 @@
   };
   window.getCanvasSnapSettings = () => {
     const { mode, gridSpacing, dotSpacing, snapToGrid, snapToDots, snapToDisplayed } = current.canvasBackground;
-    return { mode, snapToGrid, snapToDots,
+    const {snapToGuides, snapToComponents, snapRange, snapStroke} = current.canvasBackground;
+    return { mode, snapToGrid, snapToDots, snapToGuides, snapToComponents, snapRange, snapStroke,
       gridSpacing: gridSpacing * (snapToDisplayed ? gridFactor : 1),
       dotSpacing: dotSpacing * (snapToDisplayed ? dotFactor : 1) };
   };
+  window.setGuideSnap = enabled => {
+    change({...current, canvasBackground:{...current.canvasBackground,snapToGuides:!!enabled}});
+    save();
+  };
+  window.getReadingSettings = () => current.reading;
   window.getObjectScaleStep = () => current.objectScaleStep;
   window.getDefaultTextFontSize = () => current.defaultTextFontSize;
   window.getMotionSettings = () => current.motion;
@@ -222,15 +256,15 @@
     return colors;
   }
 
-  function validBackgroundNumber(value, { min, step }) {
-    return Number.isFinite(value) && value >= min &&
+  function validBackgroundNumber(value, { min, step, max = Infinity }) {
+    return Number.isFinite(value) && value >= min && value <= max &&
       (!step || (Number.isSafeInteger(value) && value % step === 0));
   }
 
   function normalizeBackground(value) {
     const background = { ...backgroundDefaults };
     if (backgroundModes.some(([mode]) => mode === value?.mode)) background.mode = value.mode;
-    for (const field of [...backgroundFields, ...mergeFields]) {
+    for (const field of [...backgroundFields, ...mergeFields, ...assistFields]) {
       const amount = value?.[field.key];
       if (validBackgroundNumber(amount, field)) background[field.key] = amount;
     }
@@ -245,6 +279,9 @@
     for (const { key } of [...backgroundSnapOptions, autoMergeOption, { key: 'snapToDisplayed' }]) {
       if (typeof value?.[key] === 'boolean') background[key] = value[key];
     }
+    // In v1.1 both toggles were enabled even before the user touched settings.
+    if (value?.snapToComponents == null && background.snapToGrid && background.snapToDots)
+      background.snapToGrid=background.snapToDots=false;
     return background;
   }
 
@@ -279,6 +316,7 @@
       fontSize, colors: palette(value?.colors), activeTheme, customThemes, nextThemeNumber,
       motion: normalizeMotion(value?.motion),
       defaultTextFontSize: validTextFontSize(textSize) ? textSize : defaultTextFontSize,
+      reading: normalizeReading(value?.reading),
       objectScaleStep: validScaleStep(value?.objectScaleStep) ? value.objectScaleStep : defaultScaleStep,
       canvasBackground: normalizeBackground(value?.canvasBackground)
     };
@@ -303,12 +341,19 @@
   }
 
   function apply() {
+    const sig=JSON.stringify(current.reading);
+    if(sig!==readingSignature){
+      readingSignature=sig;
+      window.dispatchEvent(new CustomEvent('reading-settings',{detail:current.reading}));
+    }
     root.style.setProperty('--ui-font-size', `${current.fontSize}px`);
     root.dataset.canvasBackgroundMode = current.canvasBackground.mode;
     for (const { key, css } of backgroundFields) {
       root.style.setProperty(css, `${current.canvasBackground[key]}px`);
     }
     window.updateCanvasGrid(document.getElementById('canvas'), gridZoom);
+    root.style.setProperty('--guide-width',current.canvasBackground.snapStroke+'px');
+    window.dispatchEvent(new Event('ruler-settings'));
     for (const key of keys) {
       if (current.colors[key]) root.style.setProperty(`--${key}`, current.colors[key]);
       else root.style.removeProperty(`--${key}`);
@@ -623,6 +668,12 @@
   function refresh(exclude) {
     if (!dialog) return;
     refreshThemes();
+    for(const [key,fields] of readingControls){
+      for (const field of fields) if (exclude!==field){
+        if (key==='fps') field.checked=current.reading.fps;
+        else field.value=current.reading[key];
+      }
+    }
     if (fontNumber !== exclude) fontNumber.value = current.fontSize;
     if (fontRange !== exclude) fontRange.value = current.fontSize;
     if (textFontNumber !== exclude) textFontNumber.value = current.defaultTextFontSize;
@@ -674,11 +725,13 @@
 
     const parameters = element('div', 'settings-background-parameters');
     const levels = element('div', 'settings-background-parameters settings-merge-levels');
-    for (const definition of [...backgroundFields, ...mergeFields]) {
+    const assists = element('div', 'settings-background-parameters');
+    for (const definition of [...backgroundFields, ...mergeFields, ...assistFields]) {
       const { key, id, label, min, step, unit } = definition;
       const group = element('label', 'settings-background-value');
       const field = input('number', id);
       field.min = min;
+      if (definition.max) field.max = definition.max;
       field.step = step ?? 'any';
       if (unit || step) field.setAttribute('aria-describedby', unit ? 'settings-merge-help' : 'settings-background-interval-help');
       const update = () => {
@@ -702,7 +755,7 @@
       });
       backgroundControls.set(key, field);
       group.append(element('span', '', label), field, element('span', 'settings-unit', unit ?? (step ? '单位' : 'px')));
-      (unit ? levels : parameters).append(group);
+      (unit ? levels : assistFields.includes(definition) ? assists : parameters).append(group);
     }
     const intervalHelp = element('p', 'settings-background-help', '间隔以 5 个画布单位为步长。');
     intervalHelp.id = 'settings-background-interval-help';
@@ -742,8 +795,50 @@
       });
       basis.append(option);
     }
-    section.append(modeRow, parameters, intervalHelp, merge, levels, help, snapping, basis);
+    section.append(modeRow, parameters, intervalHelp, merge, levels, help, snapping, assists, basis);
     return section;
+  }
+
+  function buildReading() {
+    const list=element('section','reading-controls');
+    const perf=element('details','settings-group reading-advanced');
+    perf.append(element('summary','','预览性能与高级设置'));
+    const preset=element('select');
+    preset.id='reading-preset';
+    preset.append(new Option('性能','speed'),new Option('均衡','balanced'),new Option('画质','quality'));
+    const update=(patch,source)=>change({...current,reading:{...current.reading,...patch}},source);
+    preset.addEventListener('change',()=>update({preset:preset.value,...performancePresets[preset.value]},preset));
+    const mode=element('label','settings-text-size');
+    mode.append('预览偏好',preset);
+    const monitor=input('checkbox','reading-fps');
+    monitor.addEventListener('change',()=>update({fps:monitor.checked},monitor));
+    const label=element('label','reading-fps-choice');
+    label.append(monitor,'显示帧率');
+    mode.append(label);
+    readingControls.set('fps',[monitor]);
+    readingControls.set('preset',[preset]);
+    list.append(mode);
+    for (const [key,[,min,max,text,unit]] of Object.entries(readingFields)) {
+      const row=element('div','settings-size reading-option');
+      const label=element('label','',text);
+      label.htmlFor='reading-'+key;
+      row.append(label);
+      const fields=['range','number'].map(type=>{
+        const el=input(type,'reading-'+key+(type==='number'?'':'-range'),text);
+        el.min=min;el.max=max;el.step=1;
+        el.oninput=()=>{
+          if (el.value!=='' && el.validity.valid) update({[key]:el.valueAsNumber},el);
+        };
+        el.onchange=()=>{el.oninput();refresh();save();};
+        return el;
+      });
+      readingControls.set(key,fields);
+      row.append(...fields,element('span','settings-unit',unit));
+      (Object.hasOwn(performancePresets.balanced,key)?perf:list).append(row);
+    }
+    perf.append(element('p','settings-background-help','按组件在屏幕上的宽度简化远处的预览，设为 0 可关闭对应简化。靠近或选择时恢复内容。'));
+    list.append(perf);
+    return list;
   }
 
   function buildMotionControls() {
@@ -861,7 +956,7 @@
     sample.append(element('strong', '', '图层 1'), element('span', '', '文字示例 Aa 123，。！？'));
     body.append(window.ModeHint.options());
     if (window.buildHtmlOptions) body.append(window.buildHtmlOptions());
-    body.append(buildThemeControls(), size, buildBackgroundControls(), scaleStep, textSize, sample, buildMotionControls(),
+    body.append(buildThemeControls(), size, buildBackgroundControls(), scaleStep, textSize, buildReading(), sample, buildMotionControls(),
       element('p', 'settings-instruction', '点击色块选色，或输入 HEX 与 RGB。'));
 
     for (const [title, entries] of groups) {
@@ -884,7 +979,7 @@
     footer.append(button('settings-reset', '恢复默认', () => {
       closeThemeEditor();
       change({ ...current, fontSize: 14, defaultTextFontSize, activeTheme: 'light', colors: {},
-        canvasBackground: backgroundDefaults, motion: motionDefaults, objectScaleStep: defaultScaleStep });
+        canvasBackground: backgroundDefaults, motion: motionDefaults, reading: normalizeReading(), objectScaleStep: defaultScaleStep });
       save();
     }), status);
     dialog.append(header, body, footer);

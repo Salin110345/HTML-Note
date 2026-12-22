@@ -1,0 +1,73 @@
+/* Version tree and keyboard guide share the editor's theme and panel layout. */
+:root{--history-add:#13916B;--history-remove:#CE3E4C;--history-change:#D88B12}
+#versions-panel{--vh-green:#13916b;--vh-orange:#c78115;--vh-red:#c44753}
+#versions-panel:is([data-dock=left],[data-dock=right]){width:var(--panel-width,350px)}
+#versions-panel:is([data-dock=top],[data-dock=bottom]){height:var(--panel-height,285px)}
+#versions-panel.vh-max{position:fixed;inset:0;margin:0;width:100vw;height:100vh;max-width:none;max-height:none;z-index:9001;background:var(--toolbar-background);padding:12px}
+#versions-panel.vh-max .panel-resize{display:none}
+#versions-panel .panel-heading{display:flex;gap:5px;align-items:center;min-height:30px}
+#versions-panel h2{flex:1;white-space:nowrap}
+#versions-count{font-variant-numeric:tabular-nums;color:var(--muted-text);font-size:var(--ui-small-size)}
+#versions-body{display:flex;flex:1;flex-direction:column;min-height:0;gap:6px;margin-top:5px;overflow:auto}
+.vh-controls,.vh-actions{display:flex;align-items:center;gap:4px}
+.vh-actions{flex-wrap:wrap;margin-top:7px}
+.vh-controls input{width:0;flex:1}
+.vh-controls button,.vh-actions button,#versions-panel .panel-heading button:not(.panel-grip){font-size:var(--ui-small-size);padding:4px 7px}
+.vh-error{font-size:var(--ui-small-size);color:var(--error-text,#b34738);overflow-wrap:anywhere}
+.vh-graph{overflow:auto;position:relative;border-radius:7px;min-height:95px;flex:1;contain:strict;cursor:grab;border:1px solid var(--border-color);background:var(--canvas-background);overscroll-behavior:contain;touch-action:none}
+.vh-graph:active{cursor:grabbing}
+.vh-field{position:relative;overflow:hidden;min-width:100%;margin:auto}
+.vh-stage{position:absolute;top:0;left:0;transform-origin:0 0}
+.vh-stage svg{position:absolute;inset:0;pointer-events:none}
+.vh-stage path{stroke:var(--muted-text);opacity:.5;fill:none;stroke-width:1.6;stroke-linejoin:round}
+.vh-stage path.vh-path{stroke:var(--primary-background);opacity:1;stroke-width:2.7}
+button.vh-node{position:absolute;display:grid;grid-template-columns:18px auto;gap:2px 5px;max-width:202px;min-width:0;min-height:0;line-height:20px;text-align:left;padding:0 5px 0 0;border:0;background:none;box-shadow:none;color:var(--body-text);font-size:13px;cursor:pointer}
+.vh-node i{justify-self:center;align-self:center;display:block;width:13px;height:13px;border:2px solid var(--icon-color);border-radius:50%;background:var(--canvas-background)}
+.vh-node:is(.vh-head,.vh-selected) i{border-color:var(--primary-background);box-shadow:0 0 0 3px var(--selected-background)}
+.vh-node.vh-branch i{transform:rotate(45deg);border-radius:3px}
+.vh-node.vh-head i{background:var(--primary-background)}
+.vh-node.vh-selected i{outline:2px solid var(--vh-orange);outline-offset:2px}
+.vh-node span,.vh-node small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:var(--node-label,175px);border-radius:3px;padding:0 3px;background:var(--canvas-background)}
+.vh-node small{font-size:11px;line-height:16px;color:var(--muted-text);grid-column:2}
+.vh-node:is(:hover,.vh-head,.vh-selected) span{background:var(--selected-background);color:var(--body-text);font-weight:600}
+.vh-dim{opacity:.27}
+button.vh-fold{position:absolute;width:18px;min-height:18px;line-height:16px;padding:0}
+.vh-detail{flex:none;padding:7px 4px 1px;border-top:1px solid var(--border-color);font-size:var(--ui-small-size);max-height:55%;overflow:auto}
+.vh-detail small,.vh-position{display:block;color:var(--muted-text);overflow-wrap:anywhere;white-space:pre-line;line-height:1.55}
+.vh-stats{margin:5px 0}
+.vh-menu{position:fixed;z-index:10003;display:grid;padding:5px;border:1px solid var(--border-color);border-radius:10px;background:var(--popup-background);box-shadow:0 5px 20px #0002}
+.vh-menu button{border:0;background:transparent;text-align:left}
+.vh-menu button:hover{background:var(--hover-background)}
+.vh-edit,.shortcut-guide{color:var(--body-text);border:1px solid var(--border-color);border-radius:12px;background:var(--dialog-background);box-shadow:0 12px 48px #0003}
+.vh-edit input,.vh-edit textarea{display:block;width:min(70vw,355px);margin:14px 0}
+.vh-edit textarea{height:120px}
+.vh-edit button{margin-right:6px}
+.vh-marks{position:absolute;inset:0;z-index:2147483644;pointer-events:none;overflow:hidden;contain:strict}
+.vh-mark{position:absolute;color:var(--history-change,#d88b12);background:color-mix(in srgb,currentColor 13%,transparent);border:2px solid currentColor;border-radius:6px;box-shadow:0 0 10px color-mix(in srgb,currentColor 35%,transparent)}
+.vh-mark.vh-add{color:var(--history-add,#13916b)}
+.vh-mark.vh-remove{color:var(--history-remove,#ce3e4c);border-style:dashed}
+.vh-mark.vh-focus{outline:2px solid currentColor;outline-offset:3px}
+.vh-mark.vh-ghost{opacity:.73}
+.vh-trail{position:absolute;height:0;transform-origin:left;border-top:2px dashed var(--history-change,#d88b12)}
+.history-preview #canvas{cursor:grab}
+.history-preview #canvas>*:not(.vh-marks){pointer-events:none!important}
+.history-preview #canvas *{pointer-events:none!important}
+.history-preview #canvas:active{cursor:grabbing}
+.history-preview .vh-detail{padding:10px;border-radius:8px;background:var(--selected-background)}
+.shortcut-guide[open]{display:flex;flex-direction:column;gap:12px;padding:20px;width:min(720px,93vw);height:min(680px,87vh);overflow:hidden}
+.shortcut-guide::backdrop,.vh-edit::backdrop{background:color-mix(in srgb,var(--overlay-color) 28%,transparent)}
+.shortcut-head{display:flex;align-items:center;gap:12px}
+.shortcut-head strong{font-size:1.2em;flex:auto}
+.shortcut-head select{max-width:42%}
+.shortcut-guide .key-cats{display:flex;flex-wrap:wrap;gap:5px}
+.key-cats button{padding:4px 9px;font-size:var(--ui-small-size)}
+.key-cats [aria-pressed=true]{color:var(--primary-text);background:var(--primary-background)}
+.key-items{overflow:auto;min-height:0}
+.key-items h3{font-size:1em;margin:12px 0 3px;padding:6px 8px;color:var(--muted-text)}
+.key-line{display:grid;grid-template-columns:42% 1fr;align-items:center;gap:9px;padding:8px 9px;border-bottom:1px solid var(--divider-color)}
+.key-line.key-active{background:color-mix(in srgb,var(--selected-background) 48%,transparent);border-inline-start:3px solid var(--primary-background)}
+.key-line kbd{font:600 var(--ui-small-size) var(--ui-font);white-space:pre-wrap}
+.key-line span{font-size:var(--ui-small-size);line-height:1.55}
+.shortcut-guide small{color:var(--muted-text)}
+@media(max-width:540px){.shortcut-guide[open]{padding:10px;gap:7px}.key-line{grid-template-columns:1fr;gap:3px}}
+

@@ -1,0 +1,94 @@
+/* The document viewport has a stable width, including when a page is scrolled. */
+.attachment-preview:has(> .paged-reader) { position:relative; overflow:hidden; padding:0; }
+.paged-reader {
+  position:absolute; inset:0; display:flex; flex-direction:column; isolation:isolate;
+  --pg-width:0px; --pg-title:24px;
+  background:var(--preview-detail-background); color:var(--preview-text);
+  font: 12px/1.4 "Microsoft YaHei UI",sans-serif;
+}
+.paged-reader [hidden] { display:none !important; }
+.paged-reader .paged-toolbar {
+  display:flex; align-items:center; justify-content:center;
+  position:relative; gap:.25em; padding:0 .3em; color:var(--body-text);
+  height:var(--pg-title); flex:none; font-size:calc(.45 * var(--pg-title));
+  background:var(--layers-background); user-select:none; z-index:2;
+}
+.paged-reader .paged-tabs { display:flex; gap:.2em; margin-right:auto; }
+.paged-reader button, .paged-reader input {
+  border:1px solid transparent; min-height:0; padding:.16em .42em; margin:0;
+  color:inherit; font:inherit; line-height:1.28; background:transparent;
+  border-radius:.28em; min-width:0; cursor:pointer;
+}
+.paged-reader button:is(:hover,:focus-visible,[aria-pressed=true]) {
+  color:var(--primary-background);
+  border-color:var(--border-color); background:var(--button-background);
+}
+.paged-reader button:disabled { opacity:.42; }
+.paged-reader .paged-number {
+  background:var(--input-background); color:var(--input-text); border-color:var(--border-color);
+  text-align:center; cursor:text; padding:.12em; max-width:32%;
+}
+.paged-reader .paged-total { white-space:nowrap; }
+.paged-reader .paged-hide { margin-left:auto; }
+.paged-reader .paged-arrow { font-size:1.35em; line-height:1; padding-inline:.24em; }
+.paged-reader:not(.pg-narrow) .paged-more,.paged-reader.pg-tiny .paged-arrow { display:none; }
+.paged-reader .paged-open {
+  position:absolute; left:.16em; top:.16em; width:1.9em; height:1.7em; opacity:.85;
+  border:1px solid var(--border-color); border-radius:.24em;
+}
+.paged-reader .paged-menu {
+  position:absolute; top:var(--pg-title); left:0; height:auto;
+  max-width:100%; padding:.24em; box-shadow:0 3px 8px #0002;
+}
+.paged-reader .paged-menu .paged-tabs { flex-wrap:wrap; }
+.paged-bar-handle { cursor:ns-resize; position:absolute; bottom:-2px; left:0; width:100%; height:5px; touch-action:none; }
+.paged-side-handle { cursor:ew-resize; position:absolute; right:-2px; top:0; width:5px; height:100%; touch-action:none; }
+.paged-body { display:flex; flex:1; overflow:hidden; min-height:0; }
+.paged-side {
+  position:relative; z-index:1; width:var(--pg-width); flex:none;
+  border-inline-end:1px solid var(--border-color);
+  color:var(--body-text); background:var(--layers-background);
+  font-size:clamp(8px, calc(.44 * var(--pg-title)), 20px);
+}
+.paged-list, .paged-scroll {
+  height:100%; overflow:auto; overscroll-behavior:contain; overflow-anchor:none;
+  scrollbar-width:thin;
+}
+.paged-scroll { flex:1; min-width:0; position:relative; scrollbar-width:none; }
+.paged-bookmark { display:flex; align-items:baseline; }
+.paged-bookmark button { display:block; flex-grow:1; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+.paged-bookmark button.paged-branch { flex:none; }
+.paged-help { padding:.5em; color:var(--muted-text); margin:0; }
+.paged-thumbs { position:relative; }
+.paged-reader .paged-thumb { width:100%; position:absolute; display:flex; flex-direction:column; align-items:center; }
+.paged-thumb img { object-fit:contain; max-height:100%; width:100%; min-height:0; flex:1; }
+.paged-reader .paged-pages { position:relative; padding:0; margin:0; display:block; width:100%; }
+.paged-reader .paged-pages.paged-reflow { background:var(--preview-background); height:auto!important; }
+.paged-reader .docx-rendered { user-select:text; padding:1em; }
+.paged-reader .docx-rendered img { max-width:100%; max-height:75vh; object-fit:contain; }
+.paged-reader .docx-rendered .page-break { display:block; border-bottom:1px dashed var(--border-color); }
+.paged-reader .pdf-page.pdf-page {
+  display:block; position:absolute; left:0; width:100%; padding:0;
+  aspect-ratio:auto; min-height:0; color:var(--muted-text); overflow:hidden;
+}
+.paged-reader .pdf-page img { display:block; width:100%; height:100%; object-fit:fill; }
+.paged-reader .paged-notice {
+  position:absolute; left:2%; bottom:3%; width:96%; padding:.4em; pointer-events:none;
+  background:var(--layers-background); color:var(--body-text); border:1px solid var(--border-color);
+  font-size:clamp(9px, calc(.48 * var(--pg-title)), 18px);
+}
+/* Position the text spans produced by PDF.js TextLayer over the native bitmap. */
+.paged-text {
+  position:absolute; inset:0; line-height:1; text-align:initial; overflow:clip;
+  transform-origin:0 0; color:transparent; user-select:text;
+  --min-font-size:1;
+  --text-scale-factor:calc(var(--total-scale-factor) * var(--min-font-size));
+}
+.paged-text :is(span,br) {
+  position:absolute; color:transparent; white-space:pre;
+  cursor:text; transform-origin:0 0; user-select:text;
+  font-size:calc(var(--text-scale-factor) * var(--font-height, 0));
+  transform:rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.paged-text ::selection { background:rgba(37,135,225,.3); }
+

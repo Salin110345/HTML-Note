@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
@@ -14,7 +15,7 @@ using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 
-internal static class Preview
+internal static partial class Preview
 {
     internal static Dictionary<string, object> ReadDocx(string path)
     {
@@ -44,7 +45,8 @@ internal static class Preview
                     throw new InvalidDataException("无法读取 DOCX 正文。");
 
                 var html = new StringBuilder();
-                AppendBlocks(html, body, word, 0);
+                var images = new WordPictures(archive);
+                AppendBlocks(html, body, word, 0, images);
                 return NoteFiles.Obj("kind", "docx", "html", html.ToString());
             }
         }
@@ -52,8 +54,31 @@ internal static class Preview
 
     internal static async Task<Dictionary<string, object>> RenderPdfPage(string path, int page, int width)
     {
-        var file = await GetResult(StorageFile.GetFileFromPathAsync(path));
-        var document = await GetResult(PdfDocument.LoadFromFileAsync(file));
+        return await RenderPdfPage(path, page, width, null);
+    }
+
+    private static async Task<Dictionary<string, object>> RenderPdfPage(string path, int page, int width, byte[] bytes)
+    {
+        if (bytes == null)
+        {
+            var file = await GetResult(StorageFile.GetFileFromPathAsync(path));
+            return await RenderPage(await GetResult(PdfDocument.LoadFromFileAsync(file)), page, width);
+        }
+        using (var stream = new InMemoryRandomAccessStream())
+        {
+            using (var output = new DataWriter(stream))
+            {
+                output.WriteBytes(bytes);
+                await GetResult(output.StoreAsync());
+                output.DetachStream();
+            }
+            stream.Seek(0);
+            return await RenderPage(await GetResult(PdfDocument.LoadFromStreamAsync(stream)), page, width);
+        }
+    }
+
+    private static async Task<Dictionary<string, object>> RenderPage(PdfDocument document, int page, int width)
+    {
         if (document.PageCount == 0)
             throw new InvalidDataException("PDF 没有可预览的页面。");
 
@@ -65,7 +90,7 @@ internal static class Preview
             if (size.Width <= 0 || size.Height <= 0)
                 throw new InvalidDataException("PDF 页面尺寸无效。");
 
-            var scale = Math.Min(Math.Max(240, Math.Min(width, 1600)) / size.Width, 2100 / size.Height);
+            var scale = Math.Min(Math.Max(96, Math.Min(width, 1800)) / size.Width, 2100 / size.Height);
             var options = new PdfPageRenderOptions
             {
                 DestinationWidth = (uint)Math.Max(1, Math.Round(size.Width * scale)),
@@ -81,7 +106,7 @@ internal static class Preview
                     throw new IOException("未能读取完整的 PDF 页面图像。");
 
                 data.ReadBytes(bytes);
-                return NoteFiles.Obj("kind", "pdf", "page", actualPage, "pages", document.PageCount,
+                return NoteFiles.Obj("kind", "pdf", "page", actualPage, "pages", document.PageCount, "pageWidth", size.Width, "pageHeight", size.Height,
                     "dataUrl", "data:image/png;base64," + Convert.ToBase64String(bytes));
             }
         }
@@ -123,7 +148,7 @@ internal static class Preview
         }
     }
 
-    private static void AppendBlocks(StringBuilder html, XElement block, XNamespace word, int depth)
+    private static void AppendBlocks(StringBuilder html, XElement block, XNamespace word, int depth, WordPictures images)
     {
         if (depth > 64)
             throw new InvalidDataException("DOCX 正文的嵌套层级过深。");
@@ -136,28 +161,32 @@ internal static class Preview
             switch (element.Name.LocalName)
             {
                 case "p":
-                    AppendParagraph(html, element, word);
+                    AppendParagraph(html, element, word, images);
                     break;
                 case "tbl":
-                    AppendTable(html, element, word, depth);
+                    AppendTable(html, element, word, depth, images);
                     break;
                 case "sdt":
                 case "sdtContent":
                 case "ins":
                 case "customXml":
-                    AppendBlocks(html, element, word, depth + 1);
+                    AppendBlocks(html, element, word, depth + 1, images);
                     break;
             }
         }
     }
 
-    private static void AppendParagraph(StringBuilder html, XElement paragraph, XNamespace word)
+    private static void AppendParagraph(StringBuilder html, XElement paragraph, XNamespace word, WordPictures images)
     {
         var style = Value(Child(paragraph.Element(word + "pPr"), word + "pStyle"), word);
         var tag = ParagraphTag(style);
-        html.Append('<').Append(tag).Append('>');
+        var align = Value(Child(paragraph.Element(word + "pPr"), word + "jc"), word);
+        html.Append('<').Append(tag);
+        if (align == "center" || align == "right" || align == "both")
+            html.Append(" style=\"text-align:").Append(align == "both" ? "justify" : align).Append('\"');
+        html.Append('>');
         var contentStart = html.Length;
-        AppendInline(html, paragraph, word, 0);
+        AppendInline(html, paragraph, word, 0, images);
         if (html.Length == contentStart)
             html.Append("<br>");
 
@@ -177,7 +206,7 @@ internal static class Preview
         return "p";
     }
 
-    private static void AppendTable(StringBuilder html, XElement table, XNamespace word, int depth)
+    private static void AppendTable(StringBuilder html, XElement table, XNamespace word, int depth, WordPictures images)
     {
         html.Append("<table><tbody>");
         foreach (var row in table.Elements(word + "tr"))
@@ -193,7 +222,7 @@ internal static class Preview
                     html.Append(" colspan=\"").Append(span.ToString(CultureInfo.InvariantCulture)).Append('"');
 
                 html.Append('>');
-                AppendBlocks(html, cell, word, depth + 1);
+                AppendBlocks(html, cell, word, depth + 1, images);
                 html.Append("</").Append(tag).Append('>');
             }
             html.Append("</tr>");
@@ -201,7 +230,7 @@ internal static class Preview
         html.Append("</tbody></table>");
     }
 
-    private static void AppendInline(StringBuilder html, XElement parent, XNamespace word, int depth)
+    private static void AppendInline(StringBuilder html, XElement parent, XNamespace word, int depth, WordPictures images)
     {
         if (depth > 64)
             throw new InvalidDataException("DOCX 正文的嵌套层级过深。");
@@ -213,6 +242,10 @@ internal static class Preview
 
             switch (element.Name.LocalName)
             {
+                case "drawing":
+                case "pict":
+                    images.Append(html, element);
+                    break;
                 case "t":
                     html.Append(WebUtility.HtmlEncode(element.Value));
                     break;
@@ -220,6 +253,8 @@ internal static class Preview
                     html.Append("&emsp;");
                     break;
                 case "br":
+                    html.Append((string)element.Attribute(word+"type")=="page" ? "<br class=\"page-break\">" : "<br>");
+                    break;
                 case "cr":
                     html.Append("<br>");
                     break;
@@ -231,7 +266,7 @@ internal static class Preview
                     if (bold) html.Append("<strong>");
                     if (italic) html.Append("<em>");
                     if (underline) html.Append("<u>");
-                    AppendInline(html, element, word, depth + 1);
+                    AppendInline(html, element, word, depth + 1, images);
                     if (underline) html.Append("</u>");
                     if (italic) html.Append("</em>");
                     if (bold) html.Append("</strong>");
@@ -242,7 +277,7 @@ internal static class Preview
                 case "fldSimple":
                 case "sdt":
                 case "sdtContent":
-                    AppendInline(html, element, word, depth + 1);
+                    AppendInline(html, element, word, depth + 1, images);
                     break;
             }
         }
@@ -267,3 +302,4 @@ internal static class Preview
         return property == null ? null : (string)property.Attribute(word + "val");
     }
 }
+

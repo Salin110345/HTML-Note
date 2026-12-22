@@ -95,7 +95,7 @@
       const width = c.width;
       drag(a,220,133);
       check(c.width===width,'Moving back should not shrink the sheet');
-      check(view.fit?.nextElementSibling===view.reference && view.fit.textContent==='自动适应','Fit button placement');
+      check(view.fit?.nextElementSibling===view.header.fitOptions && view.header.fitOptions.nextElementSibling===view.reference && ['自动适应：仅内部组件','自动适应：包含展开框'].includes(view.fit.textContent),'Fit button placement');
       const zoom = canvas.page.viewport.zoom;
       const position = [a.x,a.y,b.x,b.y].join(',');
       const saved = JSON.stringify(c);

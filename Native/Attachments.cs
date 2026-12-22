@@ -50,6 +50,9 @@ internal static partial class NoteFiles
                     if (path != null) dialog.InitialDirectory = Path.GetDirectoryName(path);
                     return dialog.ShowDialog(new DialogOwner(owner)) == DialogResult.OK ? dialog.FileName : null;
                 }
+            case "historyLoad": return VersionFile(path,args,false);
+            case "historyWrite": return VersionFile(path,args,true);
+            case "historyExport": return ExportVersion(path,args);
             case "defaultSaveAs":
                 var now = DateTime.Now;
                 return Obj("directory", ExportDirectory(path),
@@ -226,10 +229,9 @@ internal static partial class NoteFiles
             case "xmind": return XMindDocument(file);
             case "image":
                 return Obj("kind", "image", "dataUrl", ImageDataUrl(Path.GetExtension(file), File.ReadAllBytes(file)));
-            case "docx": return Preview.ReadDocx(file);
+            case "docx":
             case "pdf":
-                return Preview.RenderPdfPage(file, Get(args, "page") == null ? 0 : Convert.ToInt32(Get(args, "page")),
-                    Get(args, "width") == null ? 1000 : Convert.ToInt32(Get(args, "width")));
+                return Preview.ReadPaged(file, Str(attachment, "kind") == "docx", args);
             default: throw new InvalidOperationException("该文件无法预览。");
         }
     }

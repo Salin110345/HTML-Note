@@ -37,7 +37,7 @@
     canvas.render();
     assert(document.querySelectorAll(`${frameSelector} .attachment-preview`).length === 1, 'Repeated render duplicates previews');
     const buttons = [...document.querySelectorAll(`${frameSelector} .frame-attachment-actions button`)];
-    assert(buttons.map((item) => item.textContent).join('|') === '预览|跳转|打开文件夹', 'Selected frame actions are incomplete');
+    assert(buttons.map((item) => item.textContent).join('|') === '预览|跳转|打开文件夹|自动适应', 'Selected frame actions are incomplete');
     assert([...document.querySelectorAll('.object-actions button')].some((button) => button.textContent === '更换装载'), 'Selected frame lacks explicit replace action');
     const findEditor = () => document.querySelector(`${frameSelector} .markdown-inline-editor`);
     doubleClick(card);

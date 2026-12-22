@@ -27,11 +27,15 @@
   <link rel="stylesheet" href="library.css">
   <script src="library-model.js" defer></script>
   <script src="library-ui.js" defer></script>
+  <link rel="stylesheet" href="rulers.css">
+  <link rel="stylesheet" href="versions.css">
   <script src="settings.js"></script>
   <script src="topbar.js" defer></script>
   <script src="panels.js" defer></script>
   <script src="canvas-geometry.js" defer></script>
   <script src="line-style.js" defer></script>
+  <link rel="stylesheet" href="rich-lists.css">
+  <script src="rich-lists.js" defer></script>
   <script src="rich-text.js" defer></script>
   <script src="rich-clipboard.js" defer></script>
   <script src="rich-editor.js" defer></script>
@@ -55,7 +59,11 @@
   <script src="motion.js" defer></script>
   <script defer src="lib/katex.min.js"></script>
   <link rel="stylesheet" href="lib/katex.min.css">
+  <script defer src="lib/source-languages.js"></script>
+  <script defer src="lib/notebook-markdown.js"></script>
   <script defer src="document-tools.js"></script>
+  <script defer src="paged.js"></script>
+  <script defer src="reading.js"></script>
   <script src="attachments.js" defer></script>
   <script src="attachment-html.js" defer></script>
   <script src="references.js" defer></script>
@@ -70,14 +78,23 @@
   <script src="scaling.js" defer></script>
   <script src="comment-shapes.js" defer></script>
   <script src="comment-links.js" defer></script>
+  <script src="comment-text.js" defer></script>
   <script src="comments.js" defer></script>
   <link rel="stylesheet" href="comments.css">
   <script src="review-panel.js" defer></script>
   <script src="file-directory.js" defer></script>
   <script src="library-removal.js" defer></script>
   <link rel="stylesheet" href="library-removal.css">
+  <script src="version-rename.js" defer></script>
+  <script src="versions.js" defer></script>
+  <script src="version-tree.js" defer></script>
+  <script src="shortcuts.js" defer></script>
+  <script src="rulers.js" defer></script>
   <script src="app.js" defer></script>
   <script src="save-paths.js" defer></script>
+  <link rel="stylesheet" href="document-tools.css">
+  <link rel="stylesheet" href="paged.css">
+  <link rel="stylesheet" href="reading.css">
 </head>
 <body>
   <header class="topbar">
@@ -100,6 +117,8 @@
           </button>
           <button id="toggle-timeline" type="button" aria-controls="timeline-panel" aria-expanded="false" title="显示或收起时间轴">时间轴</button>
           <button id="toggle-review" type="button" aria-controls="review-panel" aria-expanded="false" title="查找、核对或导出当前笔记的批注">批注管理</button>
+          <button id="toggle-versions" type="button" aria-expanded="false" aria-controls="versions-panel" title="查看历史分支、预览差异和另存版本">操作记录</button>
+          <button id="shortcut-help" type="button" title="查看快捷键 (Ctrl+M)">快捷键</button>
           <button id="save-file" type="button" class="primary" title="保存 (Ctrl+S)">保存</button>
           <button id="open-settings" type="button" aria-haspopup="dialog">设置</button>
         </div>
@@ -151,6 +170,15 @@
         </div>
       </main>
       <div class="dock-strip dock-right" data-dock-slot="right">
+        <aside class="dock-panel versions-panel" id="versions-panel" data-panel="versions" data-dock="right" data-orientation="vertical" aria-label="操作记录" hidden>
+          <div class="panel-heading">
+            <button type="button" class="panel-grip" aria-label="移动操作记录栏" title="移动操作记录栏"></button>
+            <h2>操作记录</h2><span id="versions-count"></span>
+            <button type="button" id="versions-max" title="最大化历史树">⛶</button>
+            <button type="button" id="collapse-versions" aria-label="收起操作记录">−</button>
+          </div>
+          <div id="versions-body"></div>
+        </aside>
         <aside class="dock-panel review-panel" id="review-panel" data-panel="review" data-dock="right" data-orientation="vertical" aria-label="批注管理" hidden>
           <div class="panel-heading">
             <button type="button" class="panel-grip" aria-label="移动批注管理栏" aria-expanded="false" title="拖动批注栏，或单击选择位置"></button>

@@ -76,7 +76,7 @@ internal static partial class NoteFiles
                 "oldPrefix", oldPrefix, "newPrefix", newPrefix, "movedCompanion", moveCompanion);
 
             RenameWithAssets(oldPath, newPath, () =>
-                MoveRenamedNote(oldPath, newPath, oldCompanion, newCompanion, caseOnly, moveCompanion, html, Str(existing, "revision")));
+                MoveRenamedNote(oldPath, newPath, oldCompanion, newCompanion, caseOnly, moveCompanion, html, Str(existing, "revision"), true));
             return result;
         }
     }
@@ -145,11 +145,13 @@ internal static partial class NoteFiles
     }
 
     private static void MoveRenamedNote(string oldPath, string newPath, string oldCompanion, string newCompanion,
-        bool caseOnly, bool moveCompanion, string html, string previousRevision)
+        bool caseOnly, bool moveCompanion, string html, string previousRevision, bool renameHistory = false)
     {
         var staging = Path.Combine(Path.GetDirectoryName(oldPath), ".笔记改名-" + Guid.NewGuid().ToString("N"));
         var prepared = staging + ".tmp";
         var original = staging + ".bak";
+        var historyBackup = staging + ".history";
+        var historyUpdated = false;
         var companion = oldCompanion;
         var oldStaged = false;
         var newInstalled = false;
@@ -173,11 +175,16 @@ internal static partial class NoteFiles
             }
             File.Move(prepared, newPath);
             newInstalled = true;
+            if (renameHistory && moveCompanion)
+                historyUpdated = RenameVersion(oldPath,newPath,previousRevision,Hash(html),historyBackup);
             File.Delete(original);
+            if (historyUpdated) TryDelete(historyBackup);
         }
         catch (Exception error)
         {
             var rollbackFailures = new List<Exception>();
+            if (historyUpdated)
+                TryRenameRollback(() => File.Replace(historyBackup, VersionStore(newPath), null, true), rollbackFailures);
             if (newInstalled) TryRenameRollback(() => File.Move(newPath, prepared), rollbackFailures);
             if (!String.Equals(companion, oldCompanion, StringComparison.Ordinal))
                 TryRenameRollback(() =>
@@ -192,7 +199,7 @@ internal static partial class NoteFiles
             if (oldStaged) TryRenameRollback(() => File.Move(original, oldPath), rollbackFailures);
             if (rollbackFailures.Count > 0)
             {
-                var items = new[] { oldPath, newPath, original, prepared, oldCompanion, newCompanion, staging }
+                var items = new[] { oldPath, newPath, original, prepared, oldCompanion, newCompanion, staging, historyBackup }
                     .Where(path => File.Exists(path) || Directory.Exists(path));
                 throw new IOException("改名失败，回滚未能完成。现存文件或目录如下，请保留它们。"
                     + Environment.NewLine + String.Join(Environment.NewLine, items),

@@ -4,8 +4,9 @@
 // Only validated style values are serialized, never markup copied from the editor.
 window.NoteRichText = (() => {
   const type = window.NoteTypography;
+  const lists = window.NoteRichLists;
   const supports = object => Boolean(object && !object.attachment &&
-    (object.type === 'text' || window.NoteGeometry.isFrame(object) || window.NoteGeometry.isLine(object)));
+    (object.type === 'text' || window.NoteGeometry.isBareShape(object) || window.NoteGeometry.isLine(object)));
   const alignment = object => object.type === 'text' ? 'left' : 'center';
   const validAlign = value => ['left', 'center', 'right'].includes(value);
   const color = value => typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value);
@@ -53,7 +54,8 @@ window.NoteRichText = (() => {
     base.textColor = color(object.textColor) ? object.textColor.toLowerCase() : '#203332';
     const runs = normalize(text, rich?.runs, base);
     const align = text.split('\n').map((_, i) => validAlign(rich?.align?.[i]) ? rich.align[i] : alignment(object));
-    const doc = { text, base, runs, align };
+    const paragraphs=align.map((_,i)=>lists.clean(rich?.paragraphs?.[i]));
+    const doc = { text, base, runs, align, paragraphs };
     if (window.NoteGeometry.isLine(object)) doc.autoFont = window.NoteLineStyle.autoFont(object);
     return doc;
   }
@@ -82,6 +84,7 @@ window.NoteRichText = (() => {
       });
     }
     if (doc.align.some(value => value !== alignment(object))) rich.align = doc.align;
+    if (doc.paragraphs?.some(Boolean)) rich.paragraphs = doc.paragraphs;
     if (Object.keys(rich).length) object.richText = rich;
     else delete object.richText;
   }
@@ -106,7 +109,7 @@ window.NoteRichText = (() => {
 
   function state(doc, selection) {
     const { from, to } = selected(doc, selection);
-    const result = {};
+    const result = {list:lists.state(doc,selection)};
     const chosen = doc.runs.filter(run => run.end > from && run.start < to);
     const first = chosen[0]?.style ?? doc.base;
     for (const key of attributes) result[key] = chosen.every(run => run.style[key] === first[key]) ? first[key] : null;
@@ -118,6 +121,7 @@ window.NoteRichText = (() => {
   }
 
   function format(doc, object, selection, key, value) {
+    if(key==='list'||key==='indent')return lists.format(doc,selection,key,value);
     if (key === 'autoFont' && window.NoteGeometry.isLine(object)) {
       const fontSize = window.NoteLineStyle.font(object);
       const runs = doc.runs.map(run => run.style.fontSize === doc.base.fontSize
@@ -149,6 +153,7 @@ window.NoteRichText = (() => {
       append(runs, Math.max(run.start, to), run.end, run.style);
     }
     const next = { ...doc, base: whole ? transform(doc.base) : doc.base, runs, align };
+    if(key==='clear') next.paragraphs=lines(doc).map(line=>whole||fullLine(line,from,to)?null:doc.paragraphs[line.i]);
     if (whole && window.NoteGeometry.isLine(object)) {
       if (key === 'fontSize' || key === 'sizeDelta') next.autoFont = false;
       if (key === 'clear') {
@@ -172,7 +177,16 @@ window.NoteRichText = (() => {
     slice(doc.runs, from, to, runs, -from);
     const align = lines(doc).filter(line => line.end >= from && line.start <= to)
       .map(line => fullLine(line, from, to) ? doc.align[line.i] : null);
-    return { text: doc.text.slice(from, to), runs, align };
+    const selectedRows=lines(doc).filter(line=>line.end>=from&&line.start<=to);
+    const paragraphs=selectedRows.map(line=>fullLine(line,from,to)?doc.paragraphs[line.i]:null);
+    const first=selectedRows[0]?.i;
+    if(paragraphs[0]?.kind && first>0){
+      // A selection starting at item 3 must still say 3 in plain-text apps.
+      lists.markers(doc.paragraphs,(i,indexes)=>{
+        if(i===first)paragraphs[0]=lists.clean({...paragraphs[0],first:indexes.at(-1),path:indexes.slice(0,-1)});
+      });
+    }
+    return { text: doc.text.slice(from, to), runs, align, paragraphs };
   }
 
   // Sample at a character boundary, independent of the direction of the drag.
@@ -223,6 +237,7 @@ window.NoteRichText = (() => {
       return doc.align[i > 0 && hasSuffix ? last : first];
     });
     return { ...doc, text, base: runs.length ? doc.base : insertionStyle(doc, range), runs,
+      paragraphs:lists.replace(doc,first,last,from,to,inserted),
       align: [...doc.align.slice(0, first), ...middle, ...doc.align.slice(last + 1)] };
   }
 
@@ -238,6 +253,7 @@ window.NoteRichText = (() => {
 
   function render(element, doc) {
     const fragment = document.createDocumentFragment();
+    const paragraphLayout = lists.layout(doc);
     let n = 0;
     element.style.fontSize = doc.base.fontSize + 'px';
     element.style.color = doc.base.textColor;
@@ -261,6 +277,7 @@ window.NoteRichText = (() => {
         }
         row.style.fontSize = largest.reduce((a, b) => Math.max(a, b), 0) + 'px';
       }
+      paragraphLayout(row,line.i,doc.runs[n]?.style ?? doc.runs[n-1]?.style ?? doc.base);
       fragment.append(row);
     }
     element.replaceChildren(fragment);

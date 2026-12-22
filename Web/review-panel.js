@@ -48,6 +48,18 @@
       this.day=node('input');this.day.type='date';this.day.title='按创建日期筛选';this.day.onchange=()=>this.draw();
       this.display=select('画布批注显示',[['full','完整显示'],['compact','简略显示'],['hidden','隐藏全部']],v=>c.comments.display(v));
       this.display.value=c.comments.displayMode||'full';
+      const toggle=()=>{
+        const hidden=c.comments.displayMode==='hidden';
+        c.comments.display(hidden ? (localStorage.getItem('review.last-visible')==='compact'?'compact':'full') : 'hidden');
+      };
+      this.eye=button('',toggle);
+      this.eye.id='toggle-comment-visibility';
+      const icon=svgNode('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.8','aria-hidden':'true'});
+      icon.append(svgNode('path',{d:'M2 12Q12 -2 22 12Q12 26 2 12Z'}),
+        svgNode('circle',{cx:12,cy:12,r:3}),svgNode('path',{d:'M3 3L21 21',class:'eye-cross'}));
+      this.eye.append(icon);$('toggle-review').after(this.eye);
+      this.visibility=button('',toggle);this.visibility.className='review-visibility';
+      this.syncVisibility();
       const grid=node('div','review-grid');grid.append(node('strong','review-info','当前笔记'),this.display);
       const more=details('筛选与排序',false);const filters=node('div','review-grid');
       filters.append(this.filter,this.by,this.layer,this.order,this.day,button('清除筛选',()=>{this.search.value=this.filter.value=this.by.value=this.layer.value=this.day.value='';this.draw()}));
@@ -61,7 +73,10 @@
       aiCheck.onchange=()=>{localStorage.setItem('review.hideAI',aiCheck.checked?'1':'0');c.comments.hideAI=aiCheck.checked;c.comments.render()};
       const hide=node('label');hide.append(aiCheck,'隐藏画布上的 AI 批注');
       more.append(hide);
-      this.controls.append(grid,this.search,more,row(button('刷新',()=>this.refresh(true)),button('逐条核对',()=>this.begin()),button('导出 MD',()=>this.export()),button('返回视野',()=>c.comments.returnView())),this.stats,this.nav);
+      const hint=node('p','review-info review-gesture-help',
+        '按 B 连续批注。Shift 单击整个文件、拖动圈选局部。Ctrl 拖选文字，Ctrl + Shift 矩形选字。Esc 取消。');
+      more.append(hint);
+      this.controls.append(grid,this.visibility,this.search,more,row(button('刷新',()=>this.refresh(true)),button('逐条核对',()=>this.begin()),button('导出 MD',()=>this.export()),button('返回视野',()=>c.comments.returnView())),this.stats,this.nav);
       this.body.append(this.controls,this.list,this.card);
       new MutationObserver(()=>{if(!this.panel.hidden)this.refresh()}).observe(this.panel,{attributes:true,attributeFilter:['hidden']});
       window.addEventListener('note-files-changed',()=>this.schedule());
@@ -72,6 +87,25 @@
         if(!this.session||this.panel.hidden||!['ArrowLeft','ArrowRight'].includes(e.key)||c.editingText(e)||c.pointer||document.querySelector('dialog[open]'))return;
         e.preventDefault();e.stopImmediatePropagation();this.step(e.key==='ArrowRight'?1:-1);
       },true);
+    }
+    syncVisibility(){
+      const mode=this.c.comments.displayMode;
+      const visible=mode!=='hidden';
+      if(visible)localStorage.setItem('review.last-visible',mode);
+      const label=visible?'隐藏全部批注':'恢复批注显示';
+      this.eye.title=label;
+      this.eye.setAttribute('aria-label',label);
+      this.eye.setAttribute('aria-pressed',String(visible));
+      this.display.value=mode;
+      this.visibility.textContent=this.visibility.title=label;
+    }
+    async showMissing(id){
+      if(this.panel.hidden)$('toggle-review').click();
+      this.search.value=this.layer.value=this.by.value=this.day.value='';
+      this.filter.value='invalid';this.session=null;
+      await this.refresh();
+      const row=this.rows?.find(r=>r.comment.id===id);
+      if(row){this.select(row);this.list.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});}
     }
     schedule(){
       clearTimeout(this.timer);this.timer=setTimeout(()=>this.refresh(),160);
@@ -113,7 +147,7 @@
           (!this.day.value||[dt.getFullYear(),String(dt.getMonth()+1).padStart(2,'0'),String(dt.getDate()).padStart(2,'0')].join('-')===this.day.value)&&
           (!query||[c.text,r.source,r.path,r.original,c.anchor?.quote,r.layer,r.page,...(c.replies??[]).map(x=>x.text)].join(' ').toLowerCase().includes(query));
       }).sort((a,b)=>this.order.value==='name'?(a.source||a.path).localeCompare(b.source||b.path,'zh'):this.order.value==='created'?Date.parse(a.comment.created)-Date.parse(b.comment.created):Date.parse(b.comment.updated)-Date.parse(a.comment.updated));
-      this.stats.textContent='共 '+this.rows.length+' 条 · 未核对 '+this.rows.filter(r=>!r.comment.checked).length+' · 未解决 '+this.rows.filter(r=>!r.comment.resolved).length+' · 失效 '+this.rows.filter(r=>r.invalid).length;
+      this.stats.textContent='共 '+this.rows.length+' 条 · 未核对 '+this.rows.filter(r=>!r.comment.checked).length+' · 未解决 '+this.rows.filter(r=>!r.comment.resolved).length+' · 待定位 '+this.rows.filter(r=>r.invalid).length;
       const scroll=this.list.scrollTop;
       const wasClosed=new Set([...this.list.querySelectorAll('details:not([open])')].map(el=>el.dataset.key));
       this.list.replaceChildren();
@@ -127,7 +161,7 @@
             const c=r.comment;
             const b=button('',()=>this.select(r),where(r)+'\n'+c.text);b.className='review-hit';
             b.dataset.key=r.key;
-            b.append(node('small','',(r.invalid?'⚠ 失效 · ':'')+origin(c)+' · '+(c.checked?'已核对':'未核对')+' · '+(c.resolved?'已解决':'未解决')+' · '+r.layer),document.createTextNode(c.text||'空批注'));
+            b.append(node('small','',(r.invalid?'⚠ 待定位 · ':'')+origin(c)+' · '+(c.checked?'已核对':'未核对')+' · '+(c.resolved?'已解决':'未解决')+' · '+r.layer),document.createTextNode(c.text||'空批注'));
             b.ondblclick=()=>this.act(r,'locate');
             b.oncontextmenu=e=>{e.preventDefault();this.select(r);this.showMenu(r,e)};
             group.append(b);
@@ -150,7 +184,9 @@
       if(c.anchor?.quote)this.card.append(node('blockquote','',c.anchor.quote));
       this.card.append(node('p','',c.text));
       for(const reply of c.replies||[])this.card.append(node('small','review-info',origin(reply)+' · '+when(reply.created)),node('p','',reply.text));
-      this.card.append(row(...this.actions(r).slice(0,6),button('更多',()=>this.showMenu(r))));
+      const actions=this.actions(r);
+      if(r.invalid)this.card.append(row(actions[6],actions[1],actions[2],button('更多',()=>this.showMenu(r))));
+      else this.card.append(row(...actions.slice(0,6),button('更多',()=>this.showMenu(r))));
       this.card.scrollTop=0;
     }
     actions(r){

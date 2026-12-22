@@ -160,7 +160,9 @@
       const c = this.canvas;
       const before = previous.replace(/\.html?$/i,'-HTML') + '\\';
       const after = current.replace(/\.html?$/i,'-HTML') + '\\';
-      for (const note of [c.note,...c.undoStack,...c.redoStack]) for (const o of this.all(note)) {
+      const notes=new Set([c.note,...c.undoStack,...c.redoStack]);
+      for(const row of c.versions?.graph?.values()||[])notes.add(row.note);
+      for (const note of notes) for (const o of this.all(note)) {
         if (same(o.reference?.source,previous)) {
           o.reference.source = current;
           touched = true;
@@ -336,8 +338,14 @@
             throw new Error('请先展开容器，显示并解锁目标图层。');
           await this.files.trackFileWrite(async () => {
             const attachment = await this.bind(source,mode.value === 'copy',reference,data,choices[scopes.selectedIndex]);
-            if (replace) this.files.change(owner.id, attachment);
-            else this.canvas.containers.insert(owner, { id: newId(), type: 'rectangle', x: 0, y: 0, width: 350, height: 220, attachment });
+            const measure=await NoteFit.measure(this.files,attachment);
+            if (this.canvas.getObject(owner.id)!==owner) throw new Error('目标已改变，请重新选择。');
+            if (replace) this.files.change(owner.id, attachment,measure);
+            else {
+              const item={ id:newId(),type:'rectangle',exactBounds:true,x:0,y:0,width:350,height:220,attachment };
+              NoteFit.apply(item,measure);
+              this.canvas.containers.insert(owner,item);
+            }
           });
           ui.box.close();
         } catch (error) { ui.status.textContent = error.message; }

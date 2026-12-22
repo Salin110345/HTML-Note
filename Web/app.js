@@ -38,7 +38,11 @@ canvas.comments = new NoteComments(canvas);
 canvas.ranges = new SelectionRangeController(canvas);
 canvas.modeHint = new ModeHint(canvas);
 canvas.review = new ReviewPanel(canvas,callHost,displayStatus);
+canvas.reading = new NoteReading(canvas);
 window.library = new NoteLibrary(callHost);
+window.NoteRulers?.install(canvas);
+window.NoteVersions?.install(canvas);
+window.NoteShortcuts?.install(canvas);
 
 function callHost(method, args = {}, additionalObjects) {
   if (!native) return Promise.reject(new Error('请在 Windows 画布笔记应用中打开。'));
@@ -65,7 +69,7 @@ function emptyNote() {
   };
 }
 
-function openDocument(data) {
+function openDocument(data,prior=null) {
   window.library.activate(!!data.home);
   if(data.home){document.title='首页 — 画布笔记';return;}
   NoteColorEditor.finishAll(false);
@@ -79,6 +83,10 @@ function openDocument(data) {
   documentData.note = canvas.note;
   revision = 0;
   savedRevision = 0;
+  if(canvas.versions) {
+    if(prior){canvas.versions.transferFirstSave(prior);canvas.versions.ready=canvas.versions.persist()}
+    else canvas.versions.ready=canvas.versions.load(data);
+  }
   displayDocumentName();
   displayStatus(documentData.path ? '已保存' : '尚未保存');
   $('canvas').focus({ preventScroll: true });
@@ -138,6 +146,7 @@ function applyRenamedPath(result) {
   }
   documentData.revision = result.revision;
   documentData.projectRoot = result.projectRoot ?? documentData.projectRoot;
+  if(!hasChanges())canvas.versions?.persist();
 }
 
 function startRenameNote() {
@@ -261,11 +270,15 @@ native?.addEventListener('message', ({ data }) => {
 });
 
 async function prepareTabClose() {
+  await canvas.versions?.settle();
+  canvas.versions?.cancel();
   let approved = false;
   try {
     if (!saving && !saveDialogOpen) {
       commitInlineEditors();
       await canvas.waitForImagePastes();
+      await canvas.versions?.ready;
+      if(canvas.versions?.mutated&&!hasChanges())await canvas.versions.persist();
       approved = await callHost('approveNoteClose') && await attachments.approveDraftClose();
     }
   }
@@ -275,7 +288,8 @@ async function prepareTabClose() {
 }
 
 async function saveDocument() {
-  if (!documentData || saving) return;
+  if (canvas.versions?.restoring) await canvas.versions.settle();
+  if (!documentData || saving || canvas.versions?.preview) return;
   commitInlineEditors();
   if (!documentData.path) {
     await showSaveAs();
@@ -286,7 +300,9 @@ async function saveDocument() {
   displayStatus('正在保存…');
   try {
     await canvas.waitForImagePastes();
+    await canvas.versions?.ready;
     const versionBeingSaved = revision;
+    const historyData=canvas.versions?.serialize();
     const result = await callHost('save', { note: canvas.pointer?.original ?? canvas.note });
     if (result?.path) {
       if (result.path !== documentData.path) NoteDrawMemory.rebase(canvas, result.path);
@@ -295,6 +311,7 @@ async function saveDocument() {
       documentData.projectRoot = result.projectRoot ?? documentData.projectRoot;
       displayDocumentName();
       savedRevision = versionBeingSaved;
+      if(await canvas.versions?.persist(historyData)===false)return;
     }
     displaySavedState();
   } catch (error) {
@@ -327,9 +344,9 @@ function timelineExportWarning(skipped) {
   return skipped?.length ? ' · 跳过时间轴 ' + skipped.join('，') : '';
 }
 
-async function showSaveAs(preselectedPage, layerIds) {
+async function showSaveAs(preselectedPage, layerIds, historical=null) {
   if (!documentData || saving || saveDialogOpen) return;
-  commitInlineEditors();
+  if(!historical)commitInlineEditors();
   const { element, button, dialog, labeled } = window.NoteFilesUi;
   saveDialogOpen = true;
   let defaults;
@@ -395,6 +412,10 @@ async function showSaveAs(preselectedPage, layerIds) {
   const filename = element('input');
   filename.id = 'save-as-filename';
   filename.value = !documentData.path && draftName ? `${draftName}.html` : defaults.filename;
+  if(historical){
+    page.value='';page.disabled=true;complete.textContent='历史节点 '+historical.no+' · 独立笔记';
+    filename.value=(documentData.path?.split(/[\\/]/).pop()?.replace(/\.html$/i,'')||draftName||'未命名笔记')+'_历史节点'+historical.no+'_'+new Date().toISOString().replace(/[^0-9]/g,'').slice(0,14)+'.html';
+  }
   const locationLabel = labeled('另存位置', folder);
   locationLabel.htmlFor = directory.id;
   ui.body.append(locationLabel, labeled('另存内容', page), scope, labeled('另存文件名', filename));
@@ -407,6 +428,11 @@ async function showSaveAs(preselectedPage, layerIds) {
     ui.status.textContent = '正在写入…';
     try {
       await canvas.waitForImagePastes();
+      if(historical){
+        const result=await callHost('historyExport',{directory:directory.value,filename:filename.value,note:historical.note});
+        displayStatus('已另存历史版本 · '+result.exportedPath.split(/[\\/]/).pop());
+        window.dispatchEvent(new Event('note-files-changed'));ui.box.close();return;
+      }
       if (!page.value && !await attachments.resolveDrafts()) {
         ui.status.textContent = '';
         return;
@@ -423,7 +449,10 @@ async function showSaveAs(preselectedPage, layerIds) {
       }
       else {
         NoteDrawMemory.rebase(canvas, result.path);
-        openDocument(result);
+        const h=canvas.versions;
+        const prior=!documentData.path&&h?{graph:h.graph,current:h.current,serial:h.serial,old:canvas.note}:null;
+        openDocument(result,prior);
+        await canvas.versions?.ready;
       }
       ui.box.close();
     } catch (error) { ui.status.textContent = error.message; }
@@ -484,7 +513,7 @@ async function recycleLayer({ pageId, layerId }) {
     canvas.manualLine = null;
     canvas.record(previous);
     canvas.render();
-    if (saved) savedRevision = revision;
+    if (saved) {savedRevision = revision;await canvas.versions?.persist()}
     displayStatus(`已移入回收站 · ${exportedPath.split(/[\\/]/).pop()}` + timelineExportWarning(skippedTimelines));
     $('document-state').title = exportedPath + timelineExportWarning(skippedTimelines);
   } catch (error) {
@@ -530,7 +559,7 @@ $('canvas').addEventListener('note-text-draft', () => {
   if (native) callHost('dirty', { value: hasChanges() }).catch(() => {});
 });
 window.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented || event.target.closest?.('.markdown-inline-editor, dialog:not(#object-properties-dialog)')) return;
+  if (event.defaultPrevented || event.target.closest?.('.markdown-inline-editor, .cm-content, dialog:not(#object-properties-dialog)')) return;
   if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
     event.preventDefault();
     saveDocument();

@@ -126,7 +126,7 @@
       if (!preview.dataset.webBound) {
         preview.dataset.webBound = '1';
         preview.addEventListener('click',event => {
-          if (event.button !== 0 || event.ctrlKey || event.shiftKey || owner.canvas.suppressClick || owner.canvas.selectionKey) return;
+          if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || owner.canvas.suppressClick) return;
           const current = getView(preview);
           if (!current || (preview.closest('#canvas') && owner.canvas.mode !== 'normal')) return;
           enter(current);

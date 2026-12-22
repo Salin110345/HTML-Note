@@ -78,7 +78,8 @@
       });
     }
 
-    async flush() {
+    async flush(inHistory=false) {
+      if (!inHistory && this.canvas.versions?.restoring) await this.canvas.versions.settle();
       await this.files.waitForFileWrites();
       await this.queue;
       if (this.failure) {

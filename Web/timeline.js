@@ -115,16 +115,29 @@ window.NoteTimeline = class NoteTimeline {
     const right=parent?parent.x+parent.width-14:end.x;
     const bottom=parent?Infinity:end.y;
     const gap=18;
+    let nearest=null;
     for(const x of new Set([pos.x,Math.max(pos.x,right-o.width)])){
       let y=pos.y;
       for(const b of boxes){
         if(b.y>=y+o.height+gap)break;
         if(b.x<x+o.width+gap&&b.x+b.width+gap>x)y=Math.max(y,b.y+b.height+gap);
       }
-      if(y+o.height<=bottom){o.x=x;o.y=y;break}
+      if(!nearest||y<nearest.y)nearest={x,y};
+      if(y+o.height<=bottom)break;
     }
+    // On a short viewport even a single row leaves too little room for a full
+    // card. Keep the nearest clear spot instead of dropping it over the row.
+    Object.assign(o,nearest);
     c.layer.objects.push(o);c.selection=new Set([o.id]);
     if(host)c.containers.ensureBounds(host);
+    else requestAnimationFrame(()=>{
+      // Opening the timeline panel can itself shorten the visible canvas.
+      if(c.getObject(o.id)!==o||c.selection.size!==1||!c.selection.has(o.id)||this.view||c.activeFocus())return;
+      const height=c.elements.canvas.clientHeight,top=c.screen(o).y;
+      if(height<50||top+42<=height)return;
+      c.pageViewport(true).y-=top+42-height;
+      c.renderViewport();
+    });
   }
   remapPageCopy(copy,objects,layers){
     const timelines=new Map();

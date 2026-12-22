@@ -24,6 +24,9 @@
       input.dispatchEvent(new Event('change', { bubbles: true }));
     };
     update(fontSize, '18');
+    assert(getReadingSettings().titlePercent===70 && getReadingSettings().imageLimit===480,'reading defaults');
+    update(document.getElementById('reading-titlePercent'),'82');
+    update(document.getElementById('reading-imageLimit'),'610');
     const textSize = document.getElementById('settings-default-text-size');
     update(textSize, '21');
     const root = document.documentElement;
@@ -37,7 +40,8 @@
     const prefNumber = (name) => parseFloat(getComputedStyle(root).getPropertyValue(`--${name}`));
     assert(bgMode.value === 'both' && Number(gridGap.value) === 20 && Number(dotGap.value) === 20 && Number(dotSize.value) === 3,
       'Default mode, gap or point diameter incorrect');
-    assert(snapGrid.checked && snapDots.checked, 'New and older preferences should enable both snap targets by default');
+    assert(!snapGrid.checked && !snapDots.checked && window.getCanvasSnapSettings().snapToComponents && window.getCanvasSnapSettings().snapToGuides, 'Expected component and ruler snapping by default');
+    snapGrid.click(); snapDots.click();
     snapGrid.click();
     assert(!window.getCanvasSnapSettings().snapToGrid && window.getCanvasSnapSettings().snapToDots,
       'Disabling grid snapping should preserve dot snapping');

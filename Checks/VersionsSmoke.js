@@ -1,0 +1,44 @@
+(async()=>{
+ const root=document.documentElement.dataset;
+ const ok=(v,k)=>{if(!v)throw new Error(k+' · '+$('document-state').textContent)};
+ try{
+  const c=canvas, v=c.versions;
+  await v.ready;
+  const path=documentData.path,directory=path.replace(/[^\\]+$/,'');
+  const a=await callHost('newMarkdown',{});
+  const seed=await callHost('readAttachment',{attachment:a});
+  await callHost('saveMarkdown',{attachment:a,text:'留在原文 123',revision:seed.revision});
+  const o={id:'a',type:'rectangle',x:28,y:75,width:225,height:260,attachment:a};
+  c.editState(()=>{c.layer.objects.push(o);c.page.rulers=[{id:'mark',axis:'x',position:45,bindings:[]}];});
+  await saveDocument();
+  ok(!hasChanges()&&v.head.no===1,'file saved');
+  c.editState(()=>o.x=244);
+  c.editState(()=>o.y=230);
+  c.history();
+  c.editState(()=>c.getObject('a').x=75);
+  const node=[...v.graph.values()].find(x=>x.no===3);node.name='保留🔋节点';node.pinned=true;
+  await saveDocument();
+  const ret=await callHost('historyLoad',{revision:documentData.revision});
+  ok(ret?.payload,'history payload');
+  const state=NoteVersions.decode(ret.payload);
+  ok(state.graph.size===5&&state.graph.get(node.id)?.name===node.name,'branch/Unicode');
+  const doc=await callHost('inspectNote',{path});
+  ok(doc.note.pages[0].rulers?.[0].position===45,'saved guide');
+  openDocument({...doc,path,revision:documentData.revision});
+  await v.ready;
+  ok(v.head.no===4&&v.graph.size===5&&v.graph.get(node.id).pinned,'reopen');
+  const savedPath=documentData.path;
+  c.editState(()=>c.layer.objects.length=0);
+  await c.waitForImagePastes();
+  await saveDocument();
+  const filename='历史副本.html';
+  const result=await callHost('historyExport',{directory,filename,note:v.graph.get(node.id).note});
+  ok(result.exportedPath===directory+filename&&documentData.path===savedPath&&c.layer.objects.length===0,'independent copy while recycled');
+  const copy=await callHost('inspectNote',{path:result.exportedPath});
+  ok(copy.note.pages[0].layers[0].objects[0].y===230,'correct snapshot');
+  ok(copy.note.pages[0].layers[0].objects[0].attachment.ref.startsWith('历史副本-HTML/'),'cloned media');
+  const data=await callHost('historyLoad',{revision:documentData.revision});
+  ok(NoteVersions.decode(data.payload).graph.size===6,'deleted copy history preserved');
+  root.versionsSmoke='pass';
+ }catch(e){root.versionsSmoke=String(e.stack||e)}
+})();

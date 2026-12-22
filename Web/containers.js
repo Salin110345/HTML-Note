@@ -8,6 +8,8 @@ window.NoteContainers = class NoteContainers {
     this.canvas = canvas;
     this.windows = new Map();
     this.activeId = null;
+    this.picked = null;
+    try { this.fitChildren=localStorage.getItem('note-fit-descendants')==='1'; } catch { this.fitChildren=false; }
     this.parents = new WeakMap();
     this.hiddenBounds = new WeakMap();
   }
@@ -77,6 +79,7 @@ window.NoteContainers = class NoteContainers {
   }
 
   activate(layer, page = this.canvas.page) {
+    this.picked=null;
     const host = this.parent(layer);
     this.activeId = host?.id ?? null;
     while (this.parent(layer)) {
@@ -131,7 +134,13 @@ window.NoteContainers = class NoteContainers {
     ];
     const area = (pos) => Math.max(0, Math.min(right, pos.x + width + side) - Math.max(pos.x, left)) *
       Math.max(0, Math.min(bottom, pos.y + height) - Math.max(pos.y-title, top));
-    const best = options.reduce((a, b) => area(b) > area(a) + 1 ? b : a);
+    // Select among the same four local positions. Prefer keeping ancestor
+    // entrances reachable, even if an alternative shows more empty sheet.
+    const parents=[];
+    for(let p=this.parent(canvas.ownerLayer(host));p;p=this.parent(canvas.ownerLayer(p)))parents.push(p);
+    const clear=options.filter(pos=>!parents.some(a=>a.x<pos.x+width+side && a.x+a.width>pos.x &&
+      a.y<pos.y+height && a.y+a.height>pos.y-title));
+    const best = (clear.length?clear:options).reduce((a, b) => area(b) > area(a) + 1 ? b : a);
     return { x: best.x, y: best.y, width, height, dx: best.x - host.x, dy: best.y - host.y };
   }
 
@@ -273,6 +282,7 @@ window.NoteContainers = class NoteContainers {
       c.y = y;
     }
     if (this.activeId && !this.activeHost()) this.activeId = null;
+    if (this.picked && (this.canvas.selection.size || this.activeId!==this.picked.id || this.canvas.getObject(this.picked.id)!==this.picked)) this.picked=null;
   }
 
   at(point, excluded = new Set()) {
@@ -414,7 +424,7 @@ window.NoteContainers = class NoteContainers {
     this.highlight();
   }
 
-  start(event) {
+  start(event, directMove=false) {
     const canvas = this.canvas;
     const target = event.target;
     if (target.closest('.container-toggle,.container-side,.container-window button,.container-menu')) return true;
@@ -426,10 +436,14 @@ window.NoteContainers = class NoteContainers {
     if (item) return false;
     const host = this.gestureHost(target, canvas.point(event.clientX, event.clientY), null);
     this.focusHost(host);
-    if (!frame || !target.closest('.container-title, .container-edge, .container-divider')) return false;
+    if (host && (directMove || (canvas.mode==='normal' && !event.ctrlKey && !event.shiftKey))) this.picked=host;
+    if (!frame || (!directMove && !target.closest('.container-title, .container-edge, .container-divider'))) return false;
     event.preventDefault();
     if (canvas.timeline.interactive || !canvas.requireEditableLayer(canvas.ownerLayer(host))) return true;
     canvas.selection.clear();
+    canvas.ranges?.clear();
+    this.picked=host;
+    this.highlight();
     canvas.renderContext();
     canvas.renderHandles();
     const { x, y, width, height, dx, dy } = host.container;
@@ -448,7 +462,15 @@ window.NoteContainers = class NoteContainers {
     const canvas = this.canvas;
     const { host, initial, edge, content } = pointer;
     const zoom = canvas.viewport.zoom;
-    const dx = (event.clientX - pointer.x) / zoom, dy = (event.clientY - pointer.y) / zoom;
+    let dx = (event.clientX - pointer.x) / zoom, dy = (event.clientY - pointer.y) / zoom;
+    if (!edge) {
+      if(!pointer.moved && Math.hypot(dx,dy)*zoom<dragThreshold) return;
+      pointer.moved=true;
+      const axis=canvas.gestureAxis(pointer,dx,dy);
+      if(axis==='x')dy=0;
+      if(axis==='y')dx=0;
+      if (event.ctrlKey && canvas.rulers?.sheetSnap) ({dx,dy}=canvas.rulers.sheetSnap(pointer,dx,dy));
+    }
     if (edge === 'divider') {
       if (!pointer.moved && Math.abs(event.clientY-pointer.y) < 2) return;
       pointer.moved = true;
@@ -566,12 +588,34 @@ window.NoteContainers = class NoteContainers {
       width: right - left, height: bottom - top });
   }
 
+  // Only the outer rectangle changes. Descendants stay at their world coordinates.
+  fitBounds(host) {
+    let result=this.bounds(host,12);
+    if (!this.fitChildren) return result;
+    this.walk(host.container,()=>{},child=>{
+      const c=child.container, view=this.windows.get(child.id);
+      const top=c.y-NoteContainerTitle.height(c), pad=12;
+      const box={left:c.x-pad,top:top-pad,right:c.x+c.width+pad,bottom:c.y+c.height+pad};
+      if(view) {
+        const k=view.header.scale;
+        box.right=Math.max(box.right,c.x+parseFloat(view.header.bar.style.width)*k+pad);
+        const side=view.header.layers.hidden?view.side:view.header.layers;
+        box.right=Math.max(box.right,c.x+c.width+7+side.offsetWidth*k+pad);
+        box.bottom=Math.max(box.bottom,c.y+side.offsetHeight*k+pad);
+      }
+      if (!result) result=box;
+      else for (const key of Object.keys(box)) result[key]=
+        (key==='left'||key==='top'?Math.min:Math.max)(result[key],box[key]);
+    });
+    return result;
+  }
+
   fit(host) {
     const canvas = this.canvas;
     if (!host?.container?.expanded || !canvas.requireEditableLayer(canvas.ownerLayer(host))) return;
     canvas.closeTextEditor();
     const c = host.container;
-    const bounds = this.bounds(host, 12);
+    const bounds = this.fitBounds(host);
     canvas.editState(() => {
       if (!bounds) {
         this.setRect(host,c.x,c.y,c.x+410,c.y+280);
@@ -834,6 +878,8 @@ window.NoteContainers = class NoteContainers {
       }, 'container-toggle');
       item.append(button);
     }
+    const size=Math.min(Math.sqrt(object.width*object.height/60), object.width*.36,object.height*.48);
+    button.style.setProperty('--toggle-size',Math.max(.01,size)+'px');
     button.disabled = !this.canvas.timeline.linking && !this.canvas.timeline.view && !this.canvas.canEditObject(object);
     button.textContent = this.canvas.timeline.expanded(object) ? '▾' : '▸';
     button.title = this.canvas.timeline.expanded(object) ? '收起容器 (Shift+F)' : '展开容器 (Shift+A)';
@@ -844,6 +890,7 @@ window.NoteContainers = class NoteContainers {
   highlight() {
     for (const { host, frame, side } of this.windows.values()) {
       frame.classList.toggle('active', this.activeId === host.id);
+      frame.classList.toggle('sheet-selected', this.picked===host && !this.canvas.selection.size);
       for (const row of side.querySelectorAll('[data-layer-id]')) {
         row.querySelector('.layer-row')?.setAttribute('aria-current', String(row.dataset.layerId === host.container.activeLayerId));
       }

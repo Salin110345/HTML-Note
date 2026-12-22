@@ -20,3 +20,6 @@ Files/
 *.key
 Thumbs.db
 .DS_Store
+node_modules/
+*.WebView2*
+**/versions-v1.json.gz

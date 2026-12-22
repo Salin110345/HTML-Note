@@ -11,8 +11,11 @@
     bubbles: true, cancelable: true, deltaY: -120, ctrlKey
   }));
   const type = (target, value) => {
-    target.value = value;
-    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.focus();
+    NoteRichEditor.showSelection(target,0,canvas.edit.rich.doc.text.length);
+    const data=new DataTransfer();
+    data.setData('text/plain',value);
+    target.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
   };
   const shape = (shapeId, type, x, y) => ({ id: shapeId, type, x, y, width: 210, height: 160, text: '形状原文字' });
 
@@ -44,24 +47,29 @@
     const outline = item(id).getBoundingClientRect();
     const editBounds = editor.getBoundingClientRect();
     assert(!item(id).hidden && editBounds.left > outline.left && editBounds.right < outline.right &&
-      editBounds.top > outline.top && editBounds.bottom < outline.bottom && editor.value === '形状原文字',
+      editBounds.top > outline.top && editBounds.bottom < outline.bottom && editor.textContent === '形状原文字',
       'The editing area was not bounded by its original shape');
     assert(parseFloat(getComputedStyle(editor).fontSize) === 16, 'Old shape font changed');
     type(editor, '待取消文字\n第 2 行');
-    editor.setSelectionRange(1, 3);
+    NoteRichEditor.showSelection(editor,1,3);canvas.edit.rich.capture();
     wheel(toolbar);
-    assert(editorInside(id) === editor && document.activeElement === editor && editor.selectionStart === 1 &&
-      editor.selectionEnd === 3 && editor.value === '待取消文字\n第 2 行' && parseFloat(getComputedStyle(editor).fontSize) === 17,
+    assert(editorInside(id) === editor && document.activeElement === editor && document.getSelection().toString()==='取消' &&
+      canvas.edit.rich.doc.text === '待取消文字\n第 2 行' &&
+      editor.querySelector('.rich-line span:nth-child(2)').style.fontSize==='17px' &&
+      editor.querySelector('.rich-line span').style.fontSize==='16px',
       'Toolbar wheel did not adjust the active shape font while retaining the draft and caret');
     const zoom = canvas.page.viewport.zoom;
     wheel(toolbar, true);
-    assert(canvas.page.viewport.zoom > zoom && parseFloat(getComputedStyle(editor).fontSize) === 17,
+    assert(canvas.page.viewport.zoom > zoom && editor.querySelector('.rich-line span:nth-child(2)').style.fontSize==='17px',
       'Ctrl+wheel in the toolbar did not remain canvas zoom');
     editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     assert(!editorInside(id) && canvas.getObject(id).text === '形状原文字', 'Escape persisted uncommitted shape text');
 
     doubleClick(item(id));
+    assert(parseFloat(getComputedStyle(editorInside(id)).fontSize)===16,'Escape persisted text style');
     type(editorInside(id), '离开后提交\n第二行');
+    wheel(toolbar);
+    assert(parseFloat(getComputedStyle(editorInside(id)).fontSize)===17,'Collapsed caret must format whole label');
     const activeLayerRow = document.querySelector('.layer-row[aria-current="true"]');
     activeLayerRow.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, isPrimary: true }));
     const label = () => item(id).querySelector('.shape-label');

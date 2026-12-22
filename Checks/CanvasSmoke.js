@@ -154,30 +154,18 @@
     const beforeTemp = JSON.stringify(canvas.note);
     emitKey('v');
     emitKey('T', { shiftKey: true });
-    drag(item(first), { x: 105, y: 147 }, { x: 540, y: 258 }, () => {
-      check(item(second).classList.contains('marquee-hit') && !previewPath(), '绘画模式 Shift+T 从图形起拖未优先框选');
-    }, { shiftKey: true });
-    release('t');
-    release('Shift');
-    check(canvas.mode === 'draw' && canvas.tool === 'arrow' && canvas.selection.has(second.id) && !canvas.selection.has(first.id),
-      '临时框选未保留绘画工具或选区有误');
+    check(canvas.mode==='draw' && canvas.tool==='arrow' && !viewport.classList.contains('marquee-ready'),
+      '已移除的 Shift+T 不应触发临时框选');
+    drag(viewport, { x: 48, y: 120 }, {x:540,y:258}, () => {
+      check(viewport.querySelector('.marquee-preview').hidden && previewPath(),'绘画模式保留当前工具');
+      emitKey('Escape');
+    },{shiftKey:true});
+    release('t');release('Shift');
     emitKey('e');
-    emitKey('t');
-    emitKey('Shift', { shiftKey: true });
-    drag(viewport, { x: 48, y: 120 }, outerCorner, () => {
-      release('Shift');
-      release('t');
-    }, { shiftKey: true });
-    check(canvas.mode === 'delete' && canvas.selection.size === 1 && canvas.selection.has(first.id) &&
-      JSON.stringify(canvas.note) === beforeTemp, '删除模式先按 T 再按 Shift 导致临时框选被取消或修改对象');
-    emitKey('T', { shiftKey: true });
-    drag(viewport, { x: 38, y: 105 }, { x: 540, y: 275 }, () => emitKey('Escape'), { shiftKey: true });
-    release('t');
-    release('Shift');
-    check(canvas.mode === 'delete' && canvas.selection.size === 1 && canvas.selection.has(first.id) &&
-      !viewport.classList.contains('marquee-ready'), '临时框选 Esc 未恢复模式和原选择');
-    emitKey('t');
-    release('t');
+    emitKey('T', { shiftKey:true });
+    check(canvas.mode==='delete' && JSON.stringify(canvas.note)===beforeTemp,'Shift+T 更改了删除模式或笔记');
+    emitKey('t');release('t');
+    check(canvas.mode==='normal','T 应直接回到选择模式');
     mouse(item(arrow).querySelector('.connector-hit'), 'click');
     const middle = viewport.querySelector('[data-point="middle"]');
     check(Boolean(middle), '选中线条没有直接显示中间点');
@@ -242,12 +230,14 @@
       check(item(inLayer).classList.contains('marquee-hit') && !item(first).classList.contains('marquee-hit'), '框选预览跨层命中');
     });
     check(canvas.selection.size === 1 && canvas.selection.has(inLayer.id), '框选命中了活动层之外的对象');
-    emitKey('T', { shiftKey: true });
-    drag(item(first), { x: 85, y: 205 }, coverPage, undefined, { shiftKey: true });
-    release('t');
-    release('Shift');
-    check(canvas.layer === addedLayer && canvas.selection.size === 1 && canvas.selection.has(inLayer.id),
-      '从其他图层对象开始临时框选时切换图层或跨层选中');
+    const historyBeforeLayerSwitch=canvas.undoStack.length;
+    emitKey('Tab');
+    check(canvas.layer !== addedLayer && canvas.selection.has(first.id) && !canvas.selection.has(inLayer.id),'Tab 没有向下切换选框内图层');
+    emitKey('a',{ctrlKey:true});
+    check(canvas.selection.has(first.id) && canvas.selection.has(inLayer.id),'Ctrl+A 没有选中框内全部可见内容');
+    emitKey('Tab');
+    check(canvas.layer===addedLayer && canvas.selection.size===1 && canvas.selection.has(inLayer.id),'Tab 没有循环回到顶部图层');
+    check(canvas.undoStack.length===historyBeforeLayerSwitch,'切层进入了内容历史');
     const bounds = { x: 0, y: 0, width: coverPage.x, height: coverPage.y };
     addedLayer.locked = true;
     check(!canvas.marqueeHits(bounds).length, '框选了锁定图层');

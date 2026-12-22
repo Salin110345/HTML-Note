@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -13,13 +13,16 @@ internal static partial class NoteFiles
 {
     private const int MaxTextSize = 8 * 1024 * 1024;
     private static readonly HashSet<string> SourceExtensions = new HashSet<string>(
-        ".py .pyw .c .cc .cpp .cxx .h .hpp .cs .java .js .jsx .ts .tsx .mjs .cjs .rs .go .m .r .rb .kt .swift .php .scala .sql .lua .sh .ps1 .bat .cmd .css .scss .vue .svelte .json .jsonl .xml .yaml .yml .toml .ini .cfg .conf .tex .latex .bib .sty .cls .ipynb .gradle .cmake .dart .jl .pl .v .vhd .asm".Split(' '), StringComparer.OrdinalIgnoreCase);
+        ".py .pyw .c .cc .cpp .cxx .h .hpp .cs .java .js .jsx .ts .tsx .mjs .cjs .rs .go .m .r .rb .kt .swift .php .scala .sql .lua .sh .ps1 .bat .cmd .css .scss .vue .svelte .json .jsonl .xml .yaml .yml .toml .ini .cfg .conf .tex .latex .bib .sty .cls .ipynb .gradle .cmake .dart .jl .pl .v .vhd .asm .pyi .hh .hxx .hppx .ino .cu .cuh .csx .mts .cts .jsonc .xsl .xsd .rake .psm1 .psd1 .zsh .bash .ksh .kts .mm .glsl .frag .vert .pm .groovy .sv .vh .svh .vhdl .s .f .f90 .f95 .f03 .f08 .hs .diff .patch".Split(' '), StringComparer.OrdinalIgnoreCase);
 
     private static string TextKind(string file)
     {
         var extension = Path.GetExtension(file);
         if (String.Equals(extension, ".csv", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(extension, ".tsv", StringComparison.OrdinalIgnoreCase)) return "table";
+        string name = Path.GetFileName(file);
+        if (String.Equals(name, "Dockerfile", StringComparison.OrdinalIgnoreCase) ||
+            String.Equals(name, "CMakeLists.txt", StringComparison.OrdinalIgnoreCase)) return "code";
         return SourceExtensions.Contains(extension) ? "code" : "text";
     }
 

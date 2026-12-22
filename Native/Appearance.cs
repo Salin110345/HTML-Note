@@ -78,11 +78,26 @@ namespace HtmlNotes
             var scaleStep = NoteFiles.Get(appearance, "objectScaleStep");
             return NoteFiles.Obj("fontSize", rawSize, "colors", colors,
                 "defaultTextFontSize", textSize is int && (int)textSize >= 6 && (int)textSize <= 256 ? (int)textSize : 16,
+                "reading", NormalizeReading(NoteFiles.Get(appearance, "reading") as Dictionary<string,object>),
                 "objectScaleStep", scaleStep is int && (int)scaleStep >= 1 && (int)scaleStep <= 100 ? (int)scaleStep : 10,
                 "activeTheme", themeIds.Contains(active) ? active : "light", "customThemes", customThemes,
                 "nextThemeNumber", next is int && (int)next >= 1 ? (int)next : customThemes.Count + 1,
                 "canvasBackground", NormalizeCanvasBackground(NoteFiles.Get(appearance, "canvasBackground") as Dictionary<string, object>),
                 "motion", NormalizeMotion(NoteFiles.Get(appearance, "motion") as Dictionary<string, object>));
+        }
+
+        private static Dictionary<string, object> NormalizeReading(Dictionary<string, object> value)
+        {
+            if (value == null) return NoteFiles.Obj();
+            var preset = NoteFiles.Get(value,"preset") as string;
+            var result = NoteFiles.Obj("preset",preset=="quality" || preset=="speed" ? preset : "balanced",
+                "fps",NoteFiles.Get(value,"fps") as bool? ?? false);
+            foreach(var name in new[]{"titlePercent","imageLimit","detail","sheet","delay"})
+            {
+                var number = NoteFiles.Get(value,name);
+                if(number is int && (int)number >= 0 && (int)number <= 4096) result[name]=number;
+            }
+            return result;
         }
 
         private static Dictionary<string, object> NormalizeMotion(Dictionary<string, object> motion)
@@ -105,6 +120,9 @@ namespace HtmlNotes
             var secondFactor = ReadBackgroundNumber(background, "secondFactor", 3, 20, 1);
             var firstThreshold = ReadBackgroundNumber(background, "firstThreshold", 0.1, 8);
             var secondThreshold = ReadBackgroundNumber(background, "secondThreshold", 0.1, 4);
+            bool grid = (NoteFiles.Get(background,"snapToGrid") as bool?) ?? false;
+            bool dots = (NoteFiles.Get(background,"snapToDots") as bool?) ?? false;
+            if (NoteFiles.Get(background,"snapToComponents")==null && grid && dots) grid = dots = false;
             return NoteFiles.Obj("mode", mode == "plain" || mode == "grid" || mode == "dots" ? mode : "both",
                 "gridLineWidth", ReadBackgroundNumber(background, "gridLineWidth", 0.5, 1),
                 "gridSpacing", ReadBackgroundNumber(background, "gridSpacing", 5, 20, 5),
@@ -116,8 +134,11 @@ namespace HtmlNotes
                 "firstThreshold", firstThreshold > secondThreshold ? firstThreshold : 8,
                 "secondThreshold", firstThreshold > secondThreshold ? secondThreshold : 4,
                 "snapToDisplayed", (NoteFiles.Get(background, "snapToDisplayed") as bool?) ?? true,
-                "snapToGrid", (NoteFiles.Get(background, "snapToGrid") as bool?) ?? true,
-                "snapToDots", (NoteFiles.Get(background, "snapToDots") as bool?) ?? true);
+                "snapToGrid", grid, "snapToDots", dots,
+                "snapToGuides", (NoteFiles.Get(background,"snapToGuides") as bool?) ?? true,
+                "snapToComponents", (NoteFiles.Get(background,"snapToComponents") as bool?) ?? true,
+                "snapRange", Math.Min(50, ReadBackgroundNumber(background,"snapRange",1,6)),
+                "snapStroke", Math.Min(8, ReadBackgroundNumber(background,"snapStroke",.5,1)));
         }
 
         private static double ReadBackgroundNumber(Dictionary<string, object> background, string key, double min, double fallback, int step = 0)

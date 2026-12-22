@@ -9,19 +9,16 @@
   const selected = () => canvas.selectedLayers().map(l => l.name).join(',');
   const area = canvas.elements.canvas;
   const capture = area.setPointerCapture;
-  function drag(target, start, end, {ctrlKey = false, forced = false, preview} = {}) {
+  function drag(target, start, end, {ctrlKey = false, preview} = {}) {
     const bounds = area.getBoundingClientRect();
     const send = (el,type,p) => el.dispatchEvent(new PointerEvent(type, {
       bubbles:true,cancelable:true,pointerType:'mouse',pointerId:35,button:0,buttons:type==='pointerup'?0:1,
-      clientX:bounds.left+p[0],clientY:bounds.top+p[1],shiftKey:forced,ctrlKey
+      clientX:bounds.left+p[0],clientY:bounds.top+p[1],ctrlKey
     }));
-    const key = type => area.dispatchEvent(new KeyboardEvent(type,{bubbles:true,cancelable:true,key:'T',shiftKey:true}));
-    if (forced) key('keydown');
     send(target,'pointerdown',start);
     send(area,'pointermove',end);
     if (preview) preview();
     send(area,'pointerup',end);
-    if (forced) key('keyup');
   }
   function scopeChecks() {
     const box = (id,x,y) => ({id,type:'rectangle',x,y,width:50,height:40});
@@ -68,8 +65,9 @@
     drag(area,[0,0],[249,315]);
     assertIds('host');
     row('A').querySelector('.layer-row').focus();
-    drag(area,[0,0],[920,315],{forced:true});
-    check(document.activeElement===area,'temporary marquee left shortcuts on the layer tree');
+    area.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Escape'}));
+    drag(area,[0,0],[920,315]);
+    check(document.activeElement===area,'marquee left shortcuts on the layer tree');
     assertIds('host','top');
     const baseline=canvas.undoStack.length;
     drag(canvas.items.get('host'),[65,120],[85,136],{ctrlKey:true});
@@ -98,11 +96,14 @@
     drag(canvas.items.get('inner-b'),[432,125],[444,131],{ctrlKey:true});
     check(pos('inner')===332 && pos('inner-b')===437 && pos('nested')===712 && pos('host')===50,'container multi-layer movement lost scope');
     canvas.history();
-    drag(area,[269,90],[920,315],{forced:true});
+    area.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Escape'}));
+    drag(area,[269,90],[920,315]);
     assertIds('inner','inner-b');
-    drag(area,[0,0],[920,315],{forced:true});
+    area.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Escape'}));
+    drag(area,[0,0],[920,315]);
     assertIds('host');
-    drag(area,[668,90],[920,315],{forced:true});
+    area.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Escape'}));
+    drag(area,[668,90],[920,315]);
     assertIds('nested');
     toggle.click();
     only('nest');

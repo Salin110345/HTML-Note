@@ -93,7 +93,7 @@
     check(manager.insert(child, [nested]) && canvas.getObject(nested.id) === nested, '无法插入内部组件');
     const previous = nested.x;
     canvas.lastPoint = { x: host.x + 35, y: host.y + 20 };
-    check(manager.underPointer() === host,'新建子容器后遮挡了父容器入口');
+    check(manager.underPointer() === host,'新建子容器后遮挡了父容器入口 '+JSON.stringify([host.x,host.y,child.x,child.y,child.container.x,child.container.y,canvas.lastPoint,manager.underPointer()?.text,viewport.clientWidth,viewport.clientHeight]));
     key('F', true);
     check(!c.expanded && !child.container.expanded && !viewport.querySelector('.container-window') &&
       !canvas.pageList.querySelector('.container-layer-block'), '父容器收起后，仍留有展开框或容器图层');

@@ -1,0 +1,29 @@
+.rich-line.rich-list-item::before {
+  content: attr(data-marker);
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--marker-width);
+  margin-inline-start: calc(-1 * var(--marker-width));
+  padding-inline-end: .35em;
+  text-align: end;
+  white-space: nowrap;
+  font-size: var(--marker-size);
+  color: var(--marker-color);
+  font-weight: var(--marker-weight);
+  font-style: var(--marker-slant);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+}
+.rich-line:has(> br:only-child) { min-height: 1em; }
+#object-property-list {
+  font: inherit;
+  color: var(--input-text);
+  background: var(--input-background);
+  max-width: 7em;
+  height: max(22px, 1.85em);
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  padding-inline: .3em;
+}
+#object-property-list:focus-visible { outline: 2px solid var(--focus-color); }

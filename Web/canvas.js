@@ -84,6 +84,9 @@ window.NoteCanvas = class NoteCanvas {
     this.buildLayerControls();
     this.buildTools();
     this.objectProperties = new window.NoteObjectProperties(this, document.querySelector('.tools-panel'));
+    // Capture before the document preview or the annotation and drawing tools
+    // claim the press. The gesture alone owns the pointer, never the active mode.
+    canvas.addEventListener('pointerdown', e=>this.startDirectMove(e), true);
     this.lineEdit = new window.NoteLineEdit(this);
     this.timeline = new window.NoteTimeline(this);
     this.scaling = new window.NoteScaling(this);
@@ -113,14 +116,11 @@ window.NoteCanvas = class NoteCanvas {
     window.addEventListener('blur', () => {
       this.finishPointer(undefined, true);
       this.setSpace(false);
-      this.setSelectionKey(null);
     });
     window.addEventListener('keydown', (event) => this.onKey(event));
     window.addEventListener('keyup', (event) => {
       this.updateGestureModifier(event);
       if (event.code === 'Space') this.setSpace(false);
-      if (event.key.toLowerCase() === 't' || event.code === 'KeyT') this.setSelectionKey(null);
-      else if (event.key === 'Shift' && !event.shiftKey && this.selectionKey) this.setSelectionKey(this.selectionKey, false);
     });
     window.addEventListener('copy', (event) => this.writeClipboard(event));
     window.addEventListener('cut', (event) => this.writeClipboard(event, true));
@@ -188,11 +188,13 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   ownerPage(layer) {
+    if(this.paintIndex?.pages.has(layer))return this.paintIndex.pages.get(layer);
     return this.note?.pages.find((page) => this.containers.allLayers(page).includes(layer));
   }
 
   ownerLayer(object) {
     if (!object) return undefined;
+    if(this.paintIndex?.owners.has(object.id))return this.paintIndex.owners.get(object.id);
     for (const page of this.note?.pages ?? []) {
       const layer = this.containers.allLayers(page).find((entry) => entry.objects.some((candidate) => candidate.id === object.id));
       if (layer) return layer;
@@ -238,6 +240,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   getObject(id) {
+    if(this.paintIndex)return this.paintIndex.objects.get(id);
     return this.note?.pages.flatMap((page) => this.containers.allLayers(page)).flatMap((layer) => layer.objects).find((object) => object.id === id);
   }
 
@@ -249,13 +252,13 @@ window.NoteCanvas = class NoteCanvas {
     this.timeline.reset();
     this.closeTextEditor();
     this.cancelGesture();
-    this.setSelectionKey(null);
     this.clearLayerDrag();
     this.closeLayerMenu();
     this.layerClipboard = null;
     this.note = note;
     if (note?.recentColors?.length) NotePalettes.seed(note.recentColors);
     this.containers.activeId = null;
+    this.containers.picked=null;
     this.noteToken = {};
     this.ranges?.clear();
     this.undoStack = [];
@@ -305,7 +308,6 @@ window.NoteCanvas = class NoteCanvas {
     if (!from.length) return;
     this.timeline.cancelTransient();
     const snapshot = from.pop();
-    if (this.ranges?.restoreSelectionOnly(snapshot, to)) return;
     const current = structuredClone(this.note);
     this.ranges?.remember(current);
     to.push(current);
@@ -344,7 +346,7 @@ window.NoteCanvas = class NoteCanvas {
   buildTools() {
     const modeControls = document.getElementById('mode-controls');
     const toolGrid = document.getElementById('tool-grid');
-    const modes = [['normal', '选择', '选择模式 (T)，按住 Shift+T 拖动可临时框选'], ['draw', '绘画', '绘画模式 (V)'], ['delete', '删除', '删除模式 (E)'], ['comment','批注','批注 (B)，选中文字后按 Ctrl+Alt+M']];
+    const modes = [['normal', '选择', '选择模式 (T)，框选后用 Tab 向下切层，Ctrl+A 选中框内各层组件'], ['draw', '绘画', '绘画模式 (V)'], ['delete', '删除', '删除模式 (E)'], ['comment','批注','批注 (B)，选中文字后按 Ctrl+Alt+M']];
     this.modeButtons = modes.map(([key, label, title]) => {
       const item = action(label, title, () => key==='comment' ? this.comments.start() : this.setMode(key, false), 'mode-button');
       if (key==='comment') item.addEventListener('pointerdown',e=>e.preventDefault());
@@ -379,7 +381,6 @@ window.NoteCanvas = class NoteCanvas {
   setMode(mode, toggle) {
     this.closeTextEditor();
     this.cancelGesture();
-    this.setSelectionKey(null);
     this.mode = toggle && this.mode === mode ? 'normal' : mode;
     this.manualLine = null;
     this.updateTools();
@@ -1082,6 +1083,7 @@ window.NoteCanvas = class NoteCanvas {
     const originals = new Map(this.containers.allLayers(page).flatMap((entry) => entry.objects).map((object) => [object.id, object]));
     const ids = new Map(layers.flatMap((entry) => entry.objects).map((object) => [object.id, newId()]));
     NoteCommentClipboard.remap(layers, ids);
+    window.NoteRulers?.remap?.(layers, ids, copy);
     const layerIds = new Map();
     const groups = new Map();
     for (const entry of layers) {
@@ -1372,6 +1374,18 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   renderWorld() {
+    const prior=this.paintIndex;
+    const index={objects:new Map(),owners:new Map(),pages:new Map()};
+    for(const page of this.note?.pages??[])for(const layer of this.containers.allLayers(page)){
+      index.pages.set(layer,page);
+      for(const o of layer.objects){index.objects.set(o.id,o);index.owners.set(o.id,layer);}
+    }
+    this.paintIndex=index;
+    try{this.drawWorld();}finally{this.paintIndex=prior;}
+    this.reading?.afterWorld();
+  }
+
+  drawWorld() {
     const { world, tip } = this.elements;
     this.containers.sync();
     const objects = this.visibleObjects;
@@ -1387,7 +1401,7 @@ window.NoteCanvas = class NoteCanvas {
         this.items.delete(id);
       }
     }
-    const byId = new Map(this.objects.map((object) => [object.id, object]));
+    const byId = this.paintIndex.objects;
     objects.forEach((object, index) => {
       let item = this.items.get(object.id);
       if (!item || item.dataset.type !== object.type) {
@@ -1487,10 +1501,12 @@ window.NoteCanvas = class NoteCanvas {
       content.hidden = !object.attachment;
       content.style.transform = scale === 1 ? '' : 'scale(' + scale + ')';
       content.style.setProperty('--frame-inset',object.exactBounds?'0%':'3%');
-      content.style.width = content.style.height = 'calc((100% - 6px - var(--frame-inset, 0%) * 2) / ' + scale + ')';
+      content.style.inset='calc(var(--frame-inset, 0%) + '+(3*scale)+'px)';
+      content.style.width = content.style.height = 'calc((100% - '+(6*scale)+'px - var(--frame-inset, 0%) * 2) / ' + scale + ')';
       item.classList.toggle('loaded-frame', Boolean(object.attachment));
       content.inert = Boolean(object.attachment && this.mode === 'draw' && this.attachments?.inline?.id !== object.id);
-      this.attachments?.hydrateFrame?.(content, object, selected);
+      if (this.reading && (object.attachment || content.childElementCount || this.reading.entries.has(object.id))) this.reading.add(content,object,selected);
+      else if(!this.reading) this.attachments?.hydrateFrame?.(content, object, selected);
     }
   }
 
@@ -1524,8 +1540,7 @@ window.NoteCanvas = class NoteCanvas {
     this.timeline.ui.guides.replaceChildren();
     const { world, canvas, zoomDefault } = this.elements;
     const { x, y, zoom } = this.viewport;
-    world.style.left = `${x}px`;
-    world.style.top = `${y}px`;
+    world.style.translate = x+'px '+y+'px';
     world.style.width = '100%';
     world.style.height = '100%';
     world.style.transform = zoom === 1 ? 'none' : `scale(${zoom})`;
@@ -1535,6 +1550,11 @@ window.NoteCanvas = class NoteCanvas {
     canvas.style.setProperty('--canvas-origin-x', `${x}px`);
     canvas.style.setProperty('--canvas-origin-y', `${y}px`);
     zoomDefault.textContent = `${Math.round(zoom * 100)}%`;
+    for (const panel of world.querySelectorAll('.container-window [popover]:popover-open')) {
+      const view=this.containers.windows.get(panel.closest('.container-window').dataset.containerId);
+      view?.header.positionPopup(panel);
+    }
+    this.reading?.viewport();
     this.attachments?.layoutInline?.();
     this.positionContext();
     this.renderHandles();
@@ -1553,7 +1573,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   onClick(event) {
-    if (!this.page || this.space || isInput(event.target) || event.target.closest('button, .anchor-marker, .object-actions, .canvas-footer')) return;
+    if (this.versions?.preview || !this.page || this.space || isInput(event.target) || event.target.closest('button, .anchor-marker, .object-actions, .canvas-footer')) return;
     if (this.suppressClick) {
       this.suppressClick = false;
       return;
@@ -1570,8 +1590,9 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   onDoubleClick(event) {
+    if (this.versions?.preview || event.altKey) return;
     if (this.edit?.line && this.suppressClick && event.target === this.elements.canvas) return;
-    if (!this.page || this.space || this.selectionKey?.shifted || isInput(event.target) ||
+    if (!this.page || this.space || isInput(event.target) ||
         event.target.closest('button, .anchor-marker, .object-actions, .canvas-footer')) return;
     const object = this.targetObject(event.target);
     if (object && !this.canEditObject(object)) return this.requireEditableLayer(this.ownerLayer(object));
@@ -2220,16 +2241,14 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   onKey(event) {
-    if (event.defaultPrevented || event.isComposing || !this.page || this.editingText(event) || document.querySelector('dialog[open]')) return;
+    if (this.versions?.preview || event.defaultPrevented || event.isComposing || !this.page || this.editingText(event) || document.querySelector('dialog[open]')) return;
     const key = event.key.toLowerCase();
     if (key === 'shift' || key === 'control') {
-      if (key === 'shift' && this.selectionKey && !this.pointer) this.setSelectionKey(this.selectionKey, true);
       this.updateGestureModifier(event);
       return;
     }
-    if (key === 'escape' && (this.pointer || this.selectionKey?.shifted)) {
+    if (key === 'escape' && this.pointer) {
       event.preventDefault();
-      this.setSelectionKey(null);
       this.cancelGesture();
       return;
     }
@@ -2238,7 +2257,7 @@ window.NoteCanvas = class NoteCanvas {
         case 'a':
           if (event.altKey || event.shiftKey || this.pointer) return;
           event.preventDefault();
-          this.selectLayerObjects();
+          if (!this.ranges?.switchLayer(true)) this.selectLayerObjects();
           break;
         case 'z': event.preventDefault(); this.history(event.shiftKey); break;
         case 'y': event.preventDefault(); this.history(true); break;
@@ -2247,6 +2266,10 @@ window.NoteCanvas = class NoteCanvas {
       return;
     }
     if (event.altKey) return;
+    if (key==='tab' && !event.shiftKey && this.ranges?.switchLayer()) {
+      event.preventDefault();
+      return;
+    }
     if (key==='delete' || key==='backspace') {
       if (event.repeat || this.pointer || this.timeline.interactive) return;
       const target = this.selectedObjects().find(o => key === 'delete' || o.commentId);
@@ -2256,9 +2279,9 @@ window.NoteCanvas = class NoteCanvas {
       }
       return;
     }
-    if (key === 'z') {
+    if (key === 'z' && !event.shiftKey) {
       event.preventDefault();
-      if (!event.repeat && !this.pointer) this.focusTarget(event.shiftKey);
+      if (!event.repeat && !this.pointer) this.focusTarget();
       return;
     }
     if (event.shiftKey && (key === 'a' || key === 'f')) {
@@ -2276,12 +2299,9 @@ window.NoteCanvas = class NoteCanvas {
       if (!this.pointer && !event.repeat) this.comments?.start();
       return;
     }
-    if (key === 't') {
+    if (key === 't' && !event.shiftKey) {
       event.preventDefault();
-      if (event.repeat || this.pointer) return;
-      const previous = { mode: this.mode, manualLine: this.manualLine };
-      if (!event.shiftKey) this.setMode('normal', false);
-      this.setSelectionKey(previous, event.shiftKey);
+      if (!event.repeat && !this.pointer) this.setMode('normal', false);
       return;
     }
     if (event.code === 'Space' && !(event.target instanceof Element && event.target.closest('button'))) {
@@ -2326,30 +2346,16 @@ window.NoteCanvas = class NoteCanvas {
     if (!value && this.pointer?.type === 'pan') this.finishPointer();
   }
 
-  setSelectionKey(previous, shifted = false) {
-    this.selectionKey = previous && { ...previous, shifted };
-    this.elements.canvas.classList.toggle('marquee-ready', shifted);
-    if (!shifted) return;
-    this.clearAnchors();
-    // T takes effect immediately. If Shift follows it, keep the original tool.
-    if (this.mode !== previous.mode || this.manualLine !== previous.manualLine) {
-      this.mode = previous.mode;
-      this.manualLine = previous.manualLine;
-      this.updateTools();
-      this.renderWorld();
-    }
-  }
-
   readGestureModifiers(pointer, event) {
     pointer.ctrl = event.ctrlKey;
-    pointer.shift = event.shiftKey && !pointer.allVisible;
+    pointer.shift = event.shiftKey;
     if (!pointer.shift) pointer.axis = null;
   }
 
   updateGestureModifier(event) {
     const pointer = this.pointer;
     if (!pointer || (event.key !== 'Shift' && event.key !== 'Control')) return;
-    if (pointer.type === 'objects' || (pointer.moved && (pointer.type === 'draw' || pointer.type === 'resize'))) {
+    if (pointer.type === 'objects' || (pointer.type==='container' && !pointer.edge && pointer.clientX!=null) || (pointer.moved && (pointer.type === 'draw' || pointer.type === 'resize'))) {
       this.movePointer({ pointerId: pointer.id, clientX: pointer.clientX, clientY: pointer.clientY,
         ctrlKey: event.ctrlKey, shiftKey: event.shiftKey });
     }
@@ -2385,26 +2391,63 @@ window.NoteCanvas = class NoteCanvas {
       event.clientY > rect.top + inset && event.clientY < rect.bottom - inset;
   }
 
-  startPointer(event) {
-    if (!this.page || this.pointer || event.button !== 0 || isInput(event.target) || event.target.closest('.canvas-footer, .object-actions')) return;
+  startDirectMove(event) {
+    const target = event.target, area = this.elements.canvas;
+    if (!this.page || this.versions?.preview || this.pointer || this.space || this.timeline.interactive ||
+        this.edit || this.attachments?.inline || this.comments?.draft || event.button!==0 ||
+        isInput(target) || event.defaultPrevented) return;
+    const bar=target.closest('.paged-toolbar:not(.paged-menu,.paged-open)');
+    if (!event.altKey && !(bar && this.mode==='normal')) return;
+    const corner=target.closest('.resize-handle');
+    if (corner && (!event.altKey || corner.dataset.edge?.length!==2)) return;
+    if (!corner && target.closest('button, .connector-point, .line-label-handle, .object-actions, .canvas-footer, .container-divider, .container-menu, .container-side, .paged-bar-handle, .paged-side, .paged-menu, .source-tools, .source-search, .cm-controls, .cm-set, .time-track, .time-status')) return;
+    if (target.closest('a') && !event.altKey) return;
+    if (target.closest('.attachment-preview')?.querySelector('iframe.html-active')) return;
+    // Native scrollbar tracks are not content. Do not treat them as grab handles.
+    if (target instanceof HTMLElement && target.scrollHeight>target.clientHeight && target.offsetWidth-target.clientWidth>4) {
+      const r=target.getBoundingClientRect();
+      if ((event.clientX-r.left)*target.offsetWidth/r.width >= target.clientWidth+target.clientLeft) return;
+    }
+    const sheet=target.closest('.container-window');
+    const anchor=target.closest('[data-anchor-object]')?.dataset.anchorObject;
+    const object=this.targetObject(target) ?? (anchor?this.getObject(anchor):null);
+    if(!corner && !sheet && !object) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
     this.motion.cancel();
+    this.clearAnchors();
+    this.stopFocusAnimation?.();
+    this.suppressClick=true;
+    this.layerScope=null;
+    area.focus({preventScroll:true});
+    if (corner) {
+      this.scaling.start(event);
+      return;
+    }
+    if (sheet) {
+      this.containers.start(event,true);
+      return;
+    }
+    if (!this.requireEditableLayer(this.ownerLayer(object))) return;
+    this.containers.picked=null;
+    this.containers.highlight();
+    const range = this.selection.has(object.id) && this.ranges?.range;
+    this.pointer = {id:event.pointerId,type:'candidate',directMove:true,object,
+      x:event.clientX,y:event.clientY,range:range ? structuredClone(range) : undefined};
+    area.setPointerCapture(event.pointerId);
+  }
+
+  startPointer(event) {
+    if (this.versions?.preview || !this.page || this.pointer || event.button !== 0 || isInput(event.target) || event.target.closest('.canvas-footer, .object-actions')) return;
+    this.motion.cancel();
+    if(!this.space && this.containers.picked && !event.target.closest('.container-window button,.container-menu,.container-side')) {
+      this.containers.picked=null;
+      this.containers.highlight();
+    }
     this.suppressClick = false;
     const x = event.clientX;
     const y = event.clientY;
     const id = event.pointerId;
-    if (this.selectionKey && (this.selectionKey.shifted || event.shiftKey)) {
-      event.preventDefault();
-      // Shift+T suppresses native focus. Route shortcuts to the objects in
-      // the new marquee, even if the last focused button was a layer/group.
-      this.elements.canvas.focus({ preventScroll: true });
-      if (!this.selectionKey.shifted) this.setSelectionKey(this.selectionKey, true);
-      this.suppressClick = true;
-      const start = this.point(x, y);
-      this.containers.focusHost(this.containers.gestureHost(event.target, start));
-      this.pointer = { id, type: 'marquee', x, y, start, layers: this.selectedLayers() };
-      this.elements.canvas.setPointerCapture(id);
-      return;
-    }
     if (this.space) {
       event.preventDefault();
       this.pointer = { id, type: 'pan', x, y };
@@ -2539,7 +2582,7 @@ window.NoteCanvas = class NoteCanvas {
     this.lastPoint = point;
     const pointer = this.pointer;
     if (!pointer || pointer.id !== event.pointerId) {
-      if (!this.selectionKey?.shifted && this.mode === 'draw' && geometry.isLine({ type: this.tool })) this.showAnchors(point, event.target);
+      if (this.mode === 'draw' && geometry.isLine({ type: this.tool })) this.showAnchors(point, event.target);
       return;
     }
     pointer.clientX = event.clientX;
@@ -2680,7 +2723,7 @@ window.NoteCanvas = class NoteCanvas {
       geometry.setBends(line, bends);
     } else {
       const other = name === 'from' ? points.logicalTo : points.logicalFrom;
-      const endpoint = this.lineEndpoint(point, other, null, false);
+      const endpoint = this.lineEndpoint(point, other, null, pointer.ctrl);
       line[name === 'from' ? 'start' : 'end'] = endpoint;
       window.NoteLineStyle.detach(line,points);
       this.showAnchors(point);
@@ -2714,6 +2757,14 @@ window.NoteCanvas = class NoteCanvas {
       return;
     }
     if (event) this.readGestureModifiers(pointer, event);
+    if (pointer.type==='candidate' && pointer.directMove) {
+      this.suppressClick=true;
+      if (!this.selection.has(pointer.object.id)) {
+        this.selectObject(pointer.object,false);
+        this.renderWorld();
+      }
+      return;
+    }
     if (pointer.type === 'draw' || pointer.type === 'marquee') {
       const dragged = pointer.moved || (event && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) >= dragThreshold);
       const point = dragged && this.point(event.clientX, event.clientY);
@@ -2721,6 +2772,7 @@ window.NoteCanvas = class NoteCanvas {
       this.clearDrawPreview();
       this.clearMarquee();
       if (dragged) {
+        this.containers.picked=null;
         this.suppressClick = true;
         if (pointer.type === 'draw') {
           if (finalDrawing) this.commitDrawing(finalDrawing, pointer.layer, pointer.tool);
@@ -2765,7 +2817,7 @@ window.NoteCanvas = class NoteCanvas {
     this.suppressClick = pointer.type !== 'pan' || pointer.moved;
     if (pointer.range) this.ranges.finish(pointer,false);
     if (pointer.original) this.record(pointer.original);
-    else if (pointer.moved && !this.timeline.view && !this.activeFocus()) this.changed();
+    else if (pointer.moved && !this.timeline.view && !this.activeFocus()) this.versions?.rememberView();
     if (pointer.type === 'handle') {
       this.clearDrawPreview();
       if (pointer.name !== 'label') this.renderWorld();
@@ -2824,7 +2876,7 @@ window.NoteCanvas = class NoteCanvas {
     view.y = cursorY - rect.top - point.y * zoom;
     this.clearAnchors();
     this.renderViewport();
-    if (!this.timeline.view && !this.activeFocus()) this.changed();
+    if (!this.timeline.view && !this.activeFocus()) this.versions?.rememberView();
   }
 
   writeClipboard(event, cut = false) {
@@ -2968,11 +3020,8 @@ window.NoteCanvas = class NoteCanvas {
       }
       const page = this.importPage(target);
       if (!page) return;
-      const scale = Math.min(1, 360 / imageWidth, 265 / imageHeight);
-      const object = {
-        id: newId(), type: 'rectangle', ...position,
-        width: Math.max(84, imageWidth * scale), height: Math.max(72, imageHeight * scale), attachment
-      };
+      const object={id:newId(),type:'rectangle',exactBounds:true,...position,attachment};
+      NoteFit.apply(object,{width:imageWidth,height:imageHeight});
       this.createLayer(page, [object], target.layerId);
     } catch (error) {
       if (this.noteToken === target.token) this.attachments.report(error);
@@ -3021,6 +3070,7 @@ window.NoteCanvas = class NoteCanvas {
     const all = [...objects, ...nested.flatMap((layer) => layer.objects)];
     const ids = new Map(all.map((object) => [object.id, newId()]));
     NoteCommentClipboard.remap([{ objects }, ...nested], ids);
+    window.NoteRulers?.remap?.([{ objects }, ...nested], ids);
     const groups = new Map();
     const minX = Math.min(...objects.map((object) => object.x));
     const minY = Math.min(...objects.map((object) => object.y));
@@ -3070,13 +3120,19 @@ window.NoteCanvas = class NoteCanvas {
     this.trackCanvasImport((async () => {
       try {
         const { attachments, failures } = await this.attachments.attachDroppedFiles(files);
-        const page = this.importPage(target);
-        if (!page) return;
-        if (attachments.length) {
-          const frames = attachments.map((attachment, index) => ({
-            id: newId(), type: 'rectangle', width, height, attachment,
-            x: position.x + (index % columns) * (width + gap), y: position.y + Math.floor(index / columns) * (height + gap)
-          }));
+        const frames=[];
+        let x=position.x,y=position.y,row=0;
+        for (const attachment of attachments) {
+          const frame={id:newId(),type:'rectangle',exactBounds:true,width,height,attachment,x,y};
+          NoteFit.apply(frame,await NoteFit.measure(this.attachments,attachment));
+          frames.push(frame);
+          x+=frame.width+gap;
+          row=Math.max(row,frame.height);
+          if(frames.length%columns===0){x=position.x;y+=row+gap;row=0;}
+        }
+        const page=this.importPage(target);
+        if(!page)return;
+        if(frames.length){
           this.createLayer(page, frames, target.layerId);
         }
         if (failures.length) this.notifyBlocked(`有 ${failures.length} 个文件无法装载。${failures.join('；')}`);

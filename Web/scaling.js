@@ -256,12 +256,14 @@ window.NoteScaling = class NoteScaling {
     if (!c.page || c.inLibrary(event) || !event.target.closest('#canvas,.tools-panel,.layers,.object-properties-dialog,.topbar')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (c.pointer || c.timeline.interactive || !c.selection.size || c.attachments?.inline) return;
+    const picked = !c.selection.size && c.containers.picked;
+    const sheet = picked && picked===c.containers.activeHost() ? picked : null;
+    if (c.pointer || c.timeline.interactive || (!c.selection.size && !sheet) || c.attachments?.inline) return;
     c.stopFocusAnimation?.();
-    const scope = this.selection();
-    if (!scope.roots.length) return;
+    const scope = sheet ? {sheet,roots:[],deep:true} : this.selection();
+    if (!scope.sheet && !scope.roots.length) return;
     if (c.edit) c.closeTextEditor();
-    const key = JSON.stringify([scope.deep,scope.roots.map(o=>o.id)]);
+    const key = JSON.stringify([sheet?.id,scope.deep,scope.roots.map(o=>o.id)]);
     const delta = -Math.sign(event.deltaY) * Math.max(1, Math.round(Math.abs(event.deltaY) / (event.deltaMode ? 3 : 120)));
     let burst = this.burst;
     if (burst?.key !== key || burst.page !== c.page || c.undoStack.at(-1) !== burst.plan.before) {
@@ -302,7 +304,7 @@ window.NoteScaling = class NoteScaling {
   start(event) {
     const handle = event.target.closest('.resize-handle');
     const edge = handle?.dataset.edge;
-    if (!handle || this.c.mode === 'delete') return false;
+    if (!handle || (this.c.mode === 'delete' && !event.altKey)) return false;
     const group = handle.closest('.scale-bounds');
     const frame = handle.closest('.container-window');
     const ratioOnly = this.locked && !group && !frame && !event.altKey;
@@ -312,6 +314,15 @@ window.NoteScaling = class NoteScaling {
     const c = this.c;
     c.stopFocusAnimation?.();
     c.closeTextEditor();
+    if (frame) {
+      const host = c.getObject(frame.dataset.containerId);
+      if (!host) return true;
+      c.selection.clear();
+      c.ranges?.clear();
+      c.containers.focusHost(host);
+      c.containers.picked=host;
+      c.containers.highlight();
+    }
     const scope = frame ? {sheet:c.getObject(frame.dataset.containerId),roots:[],deep:true} : this.selection();
     const plan = this.prepare(scope);
     if (!plan) return true;
@@ -340,8 +351,9 @@ window.NoteScaling = class NoteScaling {
       const {origin} = plan;
       const px = pivot.x-origin.x, py = pivot.y-origin.y;
       const raw = {x:px+vx*k,y:py+vy*k};
-      const snap = geometry.snapBackground(raw,window.getCanvasSnapSettings(),{x:vx?{}:null,y:vy?{}:null});
-      const options = [(snap.x-px)/vx,(snap.y-py)/vy].filter(n=>Number.isFinite(n)&&n>0);
+      const axes = {x:vx?{}:null,y:vy?{}:null};
+      const snap = this.c.rulers?.scaleSnap(pointer,raw,axes) ?? geometry.snapBackground(raw,window.getCanvasSnapSettings(),axes);
+      const options = [snap.x===raw.x?NaN:(snap.x-px)/vx,snap.y===raw.y?NaN:(snap.y-py)/vy].filter(n=>Number.isFinite(n)&&n>0);
       if (options.length) k = options.sort((a,b)=>Math.abs(a-k)-Math.abs(b-k))[0];
     }
     if (pointer.ratioOnly) {

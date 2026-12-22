@@ -50,7 +50,9 @@
     sourceNote.pages[0].layers.push({id:'other',name:'其他',objects:[{ ...original, id:'orig2', text:'其他内容' }]});
     const directory = documentData.path.replace(/[^\\]+$/,'');
     const { exportedPath: source } = await callHost('saveAs',{note:sourceNote,pageId:'page-1',filename:'原笔记.html',directory});
-    c.page.viewport.zoom = .68;
+    // Undo may recenter on the restored attachment. Bring the test region back
+    // into view before checking the lazy-loaded note preview.
+    Object.assign(c.page.viewport,{x:0,y:0,zoom:.68});
     const host = { id:'host',type:'roundedRectangle',x:22,y:62,width:180,height:72,text:'参考' };
     c.editState(() => c.layer.objects.push(host));
     check(c.containers.mount(host),'mount container');

@@ -109,8 +109,19 @@
       listen(document, 'selectionchange', () => {
         if (!this.composing && this.capture()) this.refresh();
       });
+      const shortcut=document.getElementById('shortcut-guide');
+      if(shortcut){
+        let saved;
+        listen(shortcut,'beforetoggle',event=>{
+          if(event.newState==='open'){this.capture();saved={...this.selection};}
+        });
+        listen(shortcut,'close',()=>{
+          if(saved&&this.canvas.edit===this.edit){this.selection=saved;this.restore();this.refresh();}
+          saved=null;
+        });
+      }
       listen(document, 'pointerdown', event => {
-        if (root.contains(event.target)) return;
+        if (root.contains(event.target) || event.target.closest('#shortcut-help,#shortcut-guide')) return;
         if (canvas.objectProperties.isTextControl(event.target) || event.target.closest('#format-brush')) {
           this.capture();
           return;
@@ -119,7 +130,7 @@
       }, true);
       listen(document, 'focusin', event => {
         if (!root.contains(event.target) && !canvas.objectProperties.isTextControl(event.target) &&
-            !event.target.closest('#format-brush'))
+            !event.target.closest('#format-brush,#shortcut-help,#shortcut-guide'))
           canvas.closeTextEditor();
       });
     }
@@ -215,7 +226,18 @@
 
     insert(range, fragment) {
       const next = rich.replace(this.doc, range, fragment);
-      this.set(next, caret(range.from + fragment.text.length));
+      const end=range.from+fragment.text.length;
+      if(fragment.text && !fragment.paragraphs){
+        const parsed=window.NoteRichLists.recognize(next,range.from,end);
+        // An immediate Ctrl+Z can restore the literal prefix or pasted text.
+        if(parsed.doc!==next){
+          this.undo.push({doc:this.doc,selection:this.selection});
+          if(this.undo.length>80)this.undo.shift();
+          this.doc=next;
+          this.selection=caret(end);
+        }
+        this.set(parsed.doc,caret(parsed.at));
+      } else this.set(next,caret(end));
     }
 
     sync() {
@@ -238,7 +260,7 @@
         this.history(kind === 'historyRedo');
       } else if (kind === 'insertParagraph' || kind === 'insertLineBreak') {
         event.preventDefault();
-        this.insert(this.selection, { text: '\n' });
+        window.NoteRichLists.lineBreak(this,kind==='insertLineBreak');
       } else if (kind.startsWith('delete') && target.to > target.from && target.to <= this.doc.text.length && event.cancelable) {
         event.preventDefault();
         this.insert(target, { text: '' });
@@ -250,6 +272,7 @@
     }
 
     onKey(event) {
+      if (window.NoteRichLists.key(this,event)) return;
       if (event.isComposing || this.composing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
       const command = { b: 'bold', i: 'italic', u: 'underline' }[key];

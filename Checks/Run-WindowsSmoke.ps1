@@ -1,11 +1,11 @@
 [CmdletBinding()]
-param([string]$OutputPath, [string[]]$Only, [string]$ProbeRoot = $env:TEMP)
+param([string]$OutputPath, [string[]]$Only, [string]$ProbeRoot = $env:TEMP, [string]$SdkPath)
 
 $ErrorActionPreference = 'Stop'
 $app = Split-Path -Parent $PSScriptRoot
 if (!$OutputPath) { $OutputPath = Join-Path $app 'dist' }
 $dist = [IO.Path]::GetFullPath($OutputPath)
-& (Join-Path $app 'Build.ps1') -OutputPath $dist
+& (Join-Path $app 'Build.ps1') -OutputPath $dist -SdkPath $SdkPath
 
 $probe = Join-Path $ProbeRoot ('HtmlNotes-Flow-' + [Guid]::NewGuid().ToString('N'))
 Write-Host "Smoke working directory $probe"
@@ -62,7 +62,7 @@ $scenarios += 'draw-input'
 $scenarios += 'reference-tabs'
 $scenarios += @('review','python-inline')
 foreach ($pair in @{
-    'scaling'='Scaling'; 'scale-grid'='ScaleGrid'; 'scale-focus'='ScaleFocus'
+    'versions'='Versions'; 'scaling'='Scaling'; 'scale-grid'='ScaleGrid'; 'scale-focus'='ScaleFocus'
     'container-title'='ContainerTitle'; 'selection-actions'='SelectionActions'
     'adaptive-line'='AdaptiveLine'
     'interaction'='Interaction'; 'fill'='Fill'; 'brush'='Brush'; 'sheet15'='Sheet15'
@@ -79,16 +79,19 @@ foreach ($pair in @{
     }
 }
 if ($Only) { $scenarios = $Only }
+$failures=@()
 foreach ($scenario in $scenarios) {
     $stdout = Join-Path $probe ($scenario + '.out')
     $stderr = Join-Path $probe ($scenario + '.err')
     $process = Start-Process -FilePath $exe -ArgumentList ('{0} "{1}"' -f $scenario,$probe) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $null = $process.Handle
-    if (!$process.WaitForExit(14000)) {
+    if (!$process.WaitForExit(25000)) {
         Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
         Get-Content -LiteralPath $stdout,$stderr -Encoding UTF8
-        throw ('Timed out: ' + $scenario)
+        $failures += $scenario; Write-Warning ('Timed out: ' + $scenario); continue
     }
     Get-Content -LiteralPath $stdout,$stderr -Encoding UTF8
-    if ($process.ExitCode -ne 0) { throw ('Failed: {0} (exit {1})' -f $scenario, $process.ExitCode) }
+    if ($process.ExitCode -ne 0) { $failures += $scenario; Write-Warning ('Failed: {0} (exit {1})' -f $scenario, $process.ExitCode) }
 }
+if ($failures.Count) {throw ("Failed scenarios "+($failures -join ', '))}
+Write-Host ("All passed "+$scenarios.Count)

@@ -170,7 +170,7 @@
   display: grid;
   gap: 4px;
   padding: 5px;
-  width: 125px;
+  width: 194px;
   border: 1px solid var(--border-color);
   background-color: var(--layers-background);
   border-radius: 8px;
@@ -249,11 +249,13 @@
   z-index: 2;
   top: 5%;
   left: 4%;
-  width: 20px;
-  height: 20px;
+  width: var(--toggle-size);
+  height: var(--toggle-size);
   min-height: 0;
+  min-width: 0;
+  border-radius: calc(var(--toggle-size) * .22);
   padding: 0;
-  font-size: 15px;
+  font-size: calc(var(--toggle-size) * .75);
   line-height: 1;
   color: var(--primary-background);
   background: var(--layers-background);

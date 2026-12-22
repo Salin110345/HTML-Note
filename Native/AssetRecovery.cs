@@ -213,12 +213,37 @@ internal static partial class NoteFiles
                 counters.Add(counter);
             }
         if (copyJournal) WriteAssetData(JournalPath(target), ReadAssetData(oldJournal));
-        try { rename(); }
+        // Bin keys are local path hashes. Replace any abandoned mapping at a
+        // reused filename without allowing its entries to own the incoming note.
+        var oldBin = VersionBin(source);
+        var newBin = VersionBin(target);
+        var backupBin = newBin + "." + Guid.NewGuid().ToString("N") + ".bak";
+        var stagedBin = false;
+        var movedBin = false;
+        try
+        {
+            if (File.Exists(newBin))
+            {
+                CheckAssetFile(newBin);
+                File.Move(newBin, backupBin);
+                stagedBin = true;
+            }
+            if (File.Exists(oldBin))
+            {
+                CheckAssetFile(oldBin);
+                File.Move(oldBin, newBin);
+                movedBin = true;
+            }
+            rename();
+        }
         catch
         {
             if (copyJournal) TryDelete(JournalPath(target));
+            if (movedBin) File.Move(newBin, oldBin);
+            if (stagedBin) File.Move(backupBin,newBin);
             throw;
         }
+        if (stagedBin) TryDelete(backupBin);
         if (copyJournal) TryDelete(oldJournal);
         RebaseBundlePictures(source, target);
         foreach (var file in counters) TryDelete(file);
@@ -373,6 +398,7 @@ internal static partial class NoteFiles
         var after = active.Where(a => IsOwned(path, a)).ToList();
         var unchanged = new HashSet<string>(after.Select(AssetKey), FileComparer);
         var rows = LoadJournal(path);
+        if (!closing) RecoverHistoryRows(path,rows,after);
         // A saved reference that is still in the bin does not own a new file
         // created under the same live name while the original was absent.
         var liveUsers = active.Where(a => !IsOwned(path,a) || !rows.Any(r =>
@@ -490,6 +516,7 @@ internal static partial class NoteFiles
                 if (changes.Count == 0) return;
                 document = RepairSavedReferences(path, document);
             });
+            RetainRecycled(path);
             TryDelete(JournalPath(path));
             if (showNotices) ShowRecoveryNotices();
             return document;

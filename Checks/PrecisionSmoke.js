@@ -41,8 +41,12 @@
       element.dispatchEvent(new Event('input', { bubbles: true }));
       element.dispatchEvent(new Event('change', { bubbles: true }));
     }
+    for (const target of ['components','guides','grid','dots']) {
+      const el=document.getElementById('settings-snap-to-'+target);
+      if(el.checked !== ['grid','dots'].includes(target)) el.click();
+    }
     check(document.getElementById('settings-snap-to-grid').checked && document.getElementById('settings-snap-to-dots').checked,
-      'Snap targets must default to enabled');
+      'Explicitly enabled grid and dot snapping');
     document.getElementById('settings-close').click();
 
     document.querySelector('[data-tool="rectangle"]').click();

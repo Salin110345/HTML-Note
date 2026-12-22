@@ -26,7 +26,7 @@
       load([mark],z);
       const {bar,title}=m.windows.get(mark.id).header;
       const displayed=bar.getBoundingClientRect().height;
-      check(displayed>=31.95 && title.getBoundingClientRect().width>=25,'unreadable title '+w+'x'+h);
+      check(displayed>=T.base-.05 && title.getBoundingClientRect().width>=25,'unreadable title '+w+'x'+h);
       near(displayed,T.automatic(w,h)*z,'screen scale');
       check(!('titleHeight' in a),'render persisted automatic value');
     }

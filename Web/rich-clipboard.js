@@ -1,6 +1,7 @@
 'use strict';
 
 window.NoteRichClipboard = (() => {
+  const lists=window.NoteRichLists;
   const mime = 'application/x-html-notes-rich-text';
   const typography = window.NoteTypography;
   const flags = ['bold', 'italic', 'underline', 'strike'];
@@ -27,7 +28,12 @@ window.NoteRichClipboard = (() => {
       clean.push({ start: at, end: run.end, style: { fontSize, textColor, highlight, bold, italic, underline, strike } });
       at = run.end;
     }
-    return at === text.length ? { text, runs: clean, align } : null;
+    if(at!==text.length)return null;
+    const fragment={ text,runs:clean,align };
+    if(Array.isArray(value.paragraphs) && value.paragraphs.length===align.length){
+      fragment.paragraphs=value.paragraphs.map(lists.clean);
+    }
+    return fragment;
   }
 
   function css(s) {
@@ -36,10 +42,17 @@ window.NoteRichClipboard = (() => {
       `font-weight:${s.bold ? 'bold' : 'normal'};font-style:${s.italic ? 'italic' : 'normal'};text-decoration:${decoration || 'none'}`;
   }
 
-  function html({ text, runs, align }) {
+  function html({ text, runs, align, paragraphs }) {
     // Mark our explicit breaks so even consecutive empty lines and a trailing
     // newline survive copying via an application that drops custom MIME types.
-    const line = i => `<div data-note-line style="white-space:pre-wrap${align[i] ? ';text-align:' + align[i] : ''}">`;
+    const labels=paragraphs?lists.markers(paragraphs):[];
+    const line = i => {
+      const row=paragraphs?.[i];
+      const extra=row?' data-note-paragraph="'+encodeURIComponent(JSON.stringify(row))+'"':'';
+      const inset=row?.kind?';padding-left:'+2*row.depth+'em':row?.indent&&!row.soft?';text-indent:'+2*row.indent+'em':'';
+      const marker=labels[i]?'<span data-note-marker>'+labels[i]+' </span>':'';
+      return '<div data-note-line'+extra+' style="white-space:pre-wrap'+(align[i]?';text-align:'+align[i]:'')+inset+'">'+marker;
+    };
     const parts = [line(0)];
     let index = 0;
     for (const { start, end, style } of runs) {
@@ -57,7 +70,7 @@ window.NoteRichClipboard = (() => {
   function write(data, fragment) {
     const clean = validate(fragment);
     if (!data || !clean) return false;
-    try { data.setData('text/plain', clean.text); } catch { return false; }
+    try { data.setData('text/plain', lists.clipboard(clean)); } catch { return false; }
     try { data.setData('text/html', html(clean)); } catch { /* Plain text remains usable. */ }
     try { data.setData(mime, JSON.stringify(clean)); } catch { /* Optional clipboard type. */ }
     return true;
@@ -113,7 +126,7 @@ window.NoteRichClipboard = (() => {
   function parseHtml(source, fallback) {
     const template = document.createElement('template');
     template.innerHTML = source;
-    const chunks = [], runs = [], align = [null];
+    const chunks = [], runs = [], align = [null], paragraphs=[];
     let position = 0, pendingBreak = false, lineStart = true;
     function emit(value, style, direction) {
       if (!value) return;
@@ -144,6 +157,7 @@ window.NoteRichClipboard = (() => {
       }
       if (!(node.nodeType === Node.ELEMENT_NODE && node.namespaceURI === 'http://www.w3.org/1999/xhtml') ||
           skip.test(node.tagName) || node.hidden || node.style.display === 'none' || node.style.visibility === 'hidden') return;
+      if(node.hasAttribute('data-note-marker')&&node.parentElement?.hasAttribute('data-note-paragraph'))return;
       const style = inlineStyle(node, base);
       const alignment = node.style.textAlign || node.getAttribute('align')?.toLowerCase();
       if (alignments.includes(alignment)) direction = alignment;
@@ -158,6 +172,10 @@ window.NoteRichClipboard = (() => {
         if (!lineStart) pendingBreak = true;
         flushBreak();
         align[align.length - 1] = direction;
+        if(explicit && node.dataset.noteParagraph){
+          try{paragraphs[align.length-1]=lists.clean(JSON.parse(decodeURIComponent(node.dataset.noteParagraph)));}
+          catch{/* Other editors may strip private attributes. */}
+        }
       }
       const start = position;
       const placeholder = block && !explicit && node.childNodes.length === 1 && node.firstChild.tagName === 'BR';
@@ -169,7 +187,11 @@ window.NoteRichClipboard = (() => {
       if (block && !explicit && (position === start || !lineStart)) pendingBreak = true;
     }
     for (const node of template.content.childNodes) visit(node, fallback, null, false);
-    return position ? { text: chunks.join(''), runs, align } : null;
+    if(!position)return null;
+    const fragment={text:chunks.join(''),runs,align};
+    if(paragraphs.some(Boolean) || template.content.querySelector('[data-note-line]'))
+      fragment.paragraphs=align.map((_,i)=>paragraphs[i]||null);
+    return fragment;
   }
 
   function read(data, fallbackStyle) {

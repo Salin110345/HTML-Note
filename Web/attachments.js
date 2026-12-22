@@ -200,7 +200,7 @@
       const finishOnExit = (event) => {
         if (!this.inline || !event.target.closest) return;
         const inFrame = event.target.closest('[data-object-id]')?.dataset.objectId === this.inline.id;
-        if (!inFrame && !event.target.closest('.tools-panel, #object-properties-dialog, .note-color-dialog')) this.finishInline();
+        if (!inFrame && !event.target.closest('.tools-panel, #object-properties-dialog, .note-color-dialog, .cm-menu, .cm-overlay, .cm-draft, .cm-gutter, .cm-editor')) this.finishInline();
       };
       document.addEventListener('pointerdown', finishOnExit, true);
       document.addEventListener('focusin', finishOnExit, true);
@@ -216,6 +216,7 @@
     }
 
     reset() {
+      this.inline?.editor?.disposeSource?.();
       this.markdownHistory.reset();
       this.inline = null;
       this.markdownDrafts.clear();
@@ -254,7 +255,8 @@
       if (this.inline) {
         const attachment = this.find(this.inline.id)?.attachment;
         this.inline.key = this.markdownKey(attachment) ?? this.inline.key;
-        this.inline.restoreFocus = Boolean(this.inline.editor && document.activeElement === this.inline.editor);
+        this.inline.restoreFocus = Boolean(this.inline.editor && (document.activeElement === this.inline.editor || this.inline.editor.cmView?.hasFocus));
+        this.inline.editor?.disposeSource?.();
         this.inline.editor = null;
       }
       this.cache.clear();
@@ -309,7 +311,7 @@
       const close=(before,e)=>before && performance.now()-before.time<550 &&
         Math.hypot(before.x-e.clientX,before.y-e.clientY)<5;
       const allowed=e=>e.button===0 && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey &&
-        !c.space && !c.selectionKey?.shifted && !c.timeline.interactive && ['normal','draw'].includes(c.mode);
+        !c.space && !c.timeline.interactive && ['normal','draw'].includes(c.mode);
       // Store the frame on pointerdown. A resize handle captures its pointer
       // on the canvas, so the later click target can look like empty space.
       root.addEventListener('pointerdown',e=>{
@@ -371,12 +373,16 @@
       if (await this.resolveAttachmentDraft(id)) this.change(id, null);
     }
 
-    change(id, next) {
+    change(id, next, measure) {
       const live = this.editable(id);
       if (!live) return false;
       if (this.inline?.id === id && this.inline.key !== this.markdownKey(next)) this.finishInline(false);
       this.canvas.editState(() => {
-        if (next) live.attachment = next;
+        if (next) {
+          live.attachment = next;
+          NoteFit.apply(live,measure);
+          NoteFit.grow(this.canvas,live);
+        }
         else delete live.attachment;
       });
       return true;
@@ -446,7 +452,7 @@
 
     renderMarkdown(text, attachment) {
       if (NoteDocuments.isSource(attachment.kind)) return NoteDocuments.render(text,attachment);
-      return NoteDocuments.markdown(text,(prepared,original) => markdown(prepared, (alt, reference) => {
+      const renderImage = (alt, reference) => {
         const image = element('img', 'markdown-image');
         image.alt = alt || 'Markdown 图片';
         image.draggable = false;
@@ -459,7 +465,8 @@
           .then((data) => { image.src = data.dataUrl; })
           .catch((error) => { image.title = error.message; });
         return image;
-      },original));
+      };
+      return NoteDocuments.markdown(text, (prepared, original) => markdown(prepared,renderImage,original),renderImage);
     }
 
     markdownKey(attachment) {
@@ -547,6 +554,7 @@
         if(frame && editor.isConnected && editor.clientHeight && draft.attachment.kind!=='html')
           frame.resumePreview=NoteDocuments.readCaret(editor);
         this.markdownHistory.finish(editor, draft);
+        editor.disposeSource?.();
       }
       this.inline.frame?.preview?.parentElement?.classList.remove('inline-expanded');
       this.inline = null;
@@ -823,6 +831,7 @@
       const previous = this.frames.get(content);
       if (!attachment) {
         if (previous) {
+          window.NotePaged?.destroy(previous.preview);
           this.frames.delete(content);
           content.replaceChildren();
         }
@@ -831,6 +840,7 @@
       const assetKey = JSON.stringify([object.id, this.options.path(), attachment.kind, attachment.ref ?? attachment.pending ?? attachment.pendingData, attachment.scope]);
       let frame = previous;
       if (!frame || frame.assetKey !== assetKey || frame.generation !== this.generation) {
+        if(previous)window.NotePaged?.destroy(previous.preview);
         const preview = element('div', 'attachment-preview');
         preview.classList.toggle('attachment-preview-markdown', attachment.kind === 'markdown');
         preview.classList.toggle('attachment-preview-html', attachment.kind === 'html');
@@ -855,6 +865,11 @@
         }
         actions.append(button('预览', () => this.preview(this.find(object.id))), button('跳转', () => this.command(attachment, false, frame.preview)),
           button('打开文件夹', () => this.command(attachment, true)));
+        if(this.canvas.canEditObject(object) && !object.reference) {
+          const fit=button('自动适应',()=>NoteFit.manual(this,object.id));
+          fit.classList.add('fit-attachment');
+          actions.append(fit);
+        }
         content.prepend(actions);
         frame.actions = actions;
       } else if (!showActions && frame.actions) {
@@ -873,7 +888,7 @@
           this.seedDraft({ passive: true }, attachment, data);
         }
         if (data.kind === 'note') this.canvas.references.renderNote(target, object, data);
-        else this.render(target, attachment, data, width);
+        else await this.render(target, attachment, data, width);
         // The first selection repaint must not replace the DOM between clicks.
         const frame=this.frames.get(target.parentElement);
         if(frame?.preview===target && this.isEditableText(object))
@@ -906,6 +921,8 @@
         window.NoteHtmlPreview.mount(target, data.url, this, attachment);
         if (target.htmlSource) target.htmlSource.hidden=!this.canvas.canEditObject(this.find(target.dataset.previewId));
         target.htmlOptions?.update();
+      } else if (window.NotePaged && (data.kind === 'docx' || data.kind === 'pdf')) {
+        return NotePaged.mount(target, attachment, data, width, this);
       } else if (data.kind === 'docx') {
         const body = element('article', 'docx-rendered');
         body.innerHTML = data.html;

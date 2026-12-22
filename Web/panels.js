@@ -8,7 +8,7 @@
   const slots = new Map([...workspace.querySelectorAll('[data-dock-slot]')].map((node) => [node.dataset.dockSlot, node]));
   const storageKey = 'html-notes:panel-layout:v1';
   const positions = [['top', '顶部'], ['left', '左侧'], ['right', '右侧'], ['floating', '悬浮'], ['bottom', '底部']];
-  const defaults = { review:{width:345,height:485}, timeline: { width: 810, height: 208 }, tools: { width: 440, height: 195 }, layers: { width: 250, height: 335 }, files: { width: 275, height: 350 } };
+  const defaults = { versions:{width:365,height:550}, review:{width:345,height:485}, timeline: { width: 810, height: 208 }, tools: { width: 440, height: 195 }, layers: { width: 250, height: 335 }, files: { width: 275, height: 350 } };
   const horizontal = (dock) => dock === 'top' || dock === 'bottom';
   const clamp = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
   const coordinate = (value, fallback) => Number.isFinite(value) ? value : fallback;
@@ -23,7 +23,7 @@
     Object.assign(panel.state, {
       dock: slots.has(original?.dock) ? original.dock : panel.home,
       vertical: original?.vertical === true,
-      collapsed: ['timeline','review'].includes(panel.element.dataset.panel) ? original?.collapsed !== false :
+      collapsed: ['timeline','review','versions'].includes(panel.element.dataset.panel) ? original?.collapsed !== false :
         panel.element.dataset.panel === 'files' && original?.collapsed === true,
       sizes: original?.sizes && typeof original.sizes === 'object' ? original.sizes : {},
     });
@@ -61,7 +61,7 @@
       else element.style.removeProperty(`--panel-${property}`);
     }
     if (element.parentElement !== slots.get(dock)) slots.get(dock).append(element);
-    if (['files','timeline','review'].includes(element.dataset.panel)) {
+    if (['files','timeline','review','versions'].includes(element.dataset.panel)) {
       const name = element.dataset.panel === 'files' ? 'file-directory' : element.dataset.panel;
       element.hidden = state.collapsed;
       document.getElementById('toggle-' + name).setAttribute('aria-expanded', String(!state.collapsed));
@@ -171,7 +171,7 @@
       });
       menu.append(stretch);
     }
-    if (['files','timeline','review'].includes(element.dataset.panel)) {
+    if (['files','timeline','review','versions'].includes(element.dataset.panel)) {
       const name = element.dataset.panel === 'files' ? 'file-directory' : element.dataset.panel;
       const toggle = document.getElementById('toggle-' + name);
       const setCollapsed = (collapsed) => {

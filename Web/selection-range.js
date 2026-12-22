@@ -1,7 +1,7 @@
 'use strict';
 
-// Selection history sits beside document snapshots. Selecting alone never
-// updates a document revision or rolls a later pan/zoom back.
+// Keep the rectangle across layer changes, but never push a selection onto
+// document history. Edits may still restore their associated selection.
 window.SelectionRangeController = class {
   constructor(c) {
     this.c=c;
@@ -20,30 +20,17 @@ window.SelectionRangeController = class {
       return b;
     });
     this.outline.setAttribute('aria-hidden','true');
-    const preview=e=>{
-      if(e.key!=='Shift'||c.pointer||!this.range||(e.shiftKey&&c.editingText(e)))return;
-      this.preview(e.shiftKey);
-    };
-    window.addEventListener('keydown',preview);
-    window.addEventListener('keyup',preview);
-    window.addEventListener('blur',()=>this.preview(false));
-  }
-  preview(show) {
-    const c=this.c;
-    if (!show && !this.previewing) return;
-    this.previewing=show;
-    const hits=new Set(show?this.allHits():[]);
-    for (const [id,item] of c.items) item.classList.toggle('range-extra',hits.has(id)&&!c.selection.has(id));
+    this.caption=node('div','range-caption');
+    this.outline.append(this.caption);
   }
   clear() {
-    this.preview(false);
     this.moving=null;
     this.range=null;
     this.outline.hidden=true;
   }
-  remember(snapshot,range=this.range,only=false) {
+  remember(snapshot,range=this.range) {
     if(this.state.has(snapshot))return;
-    this.state.set(snapshot,{range:structuredClone(range),ids:range?.ids??[...this.c.selection],only,page:this.c.page?.id});
+    this.state.set(snapshot,{range:structuredClone(range),ids:range?.ids??[...this.c.selection],page:this.c.page?.id});
   }
   restore(snapshot) {
     const c=this.c, data=this.state.get(snapshot);
@@ -52,29 +39,54 @@ window.SelectionRangeController = class {
     this.range=structuredClone(data.range);
     c.selection=new Set(data.ids);
   }
-  restoreSelectionOnly(snapshot,to) {
-    if(!this.state.get(snapshot)?.only)return false;
-    const c=this.c, inverse=structuredClone(c.note);
-    this.remember(inverse,this.range,true);
-    to.push(inverse);
-    this.restore(snapshot);
-    c.manualLine=null;
-    c.renderWorld();
-    return true;
-  }
   commit(rect,layers) {
     const c=this.c;
-    const snapshot=structuredClone(c.note);
-    this.remember(snapshot,this.range,true);
-    if(c.undoStack.length>=80)c.undoStack.shift();
-    c.undoStack.push(snapshot);
-    c.redoStack.length=0;
-    this.preview(false);
     const ids=c.marqueeHits(rect,layers);
     c.layerScope=null;
-    this.range={rect,page:c.page.id,ids,host:c.containers.parent(layers[0])?.id};
+    c.containers.picked=null;
+    this.range={rect,page:c.page.id,ids,host:c.containers.parent(layers[0])?.id,
+      layerId:c.layer?.id,label:layers.length===1?layers[0].name:layers.length+' 个图层'};
     c.selection=new Set(ids);
     c.manualLine=null;
+    c.elements.canvas.focus({preventScroll:true});
+  }
+  // Default layer arrays run bottom to top. Traverse in the same order as
+  // the layer list (top to bottom) and wrap, skipping empty/locked rows.
+  switchLayer(all=false){
+    const c=this.c,r=this.range;
+    if(!r||r.page!==c.page.id||c.pointer||c.timeline.interactive||c.edit)return false;
+    const layers=r.host?c.getObject(r.host)?.container?.layers:c.page.layers;
+    if(!layers?.length){this.clear();return false;}
+    const ids=this.allHits();
+    if(!ids.length){
+      c.notifyBlocked('选框内没有完整覆盖的可编辑组件。');
+      return true;
+    }
+    const set=new Set(ids);
+    const matches=layers.filter(l=>l.objects.some(o=>set.has(o.id)));
+    let pick;
+    if(all) {
+      r.ids=ids;
+      r.label='全部可见层';
+    } else {
+      const n=layers.length, i=layers.findIndex(l=>l.id===r.layerId);
+      for(let step=1;step<=n;step++){
+        const next=layers[((i<0?n:i)-step+n)%n];
+        if(matches.includes(next)){pick=next;break;}
+      }
+      r.ids=pick.objects.filter(o=>set.has(o.id)).map(o=>o.id);
+      r.label=pick.name;
+      r.layerId=pick.id;
+      c.layerSet=null;
+      c.containers.activate(pick);
+    }
+    c.layerScope=null;
+    c.manualLine=null;
+    c.selection=new Set(r.ids);
+    c.updateLayerCurrents();
+    c.renderWorld();
+    c.elements.canvas.focus({preventScroll:true});
+    return true;
   }
   allHits(){
     const c=this.c, r=this.range;
@@ -93,11 +105,14 @@ window.SelectionRangeController = class {
     if(r.page!==c.page.id||(!this.moving&&(r.ids.length!==c.selection.size||r.ids.some(id=>!c.selection.has(id)))))return this.clear();
     const {width,height}=r.rect;
     this.outline.hidden=!!c.timeline.interactive||!c.marquee.hidden;
+    const caption=r.label+' · '+r.ids.length+' 个组件   Tab 切层';
+    if(this.caption.textContent!==caption)this.caption.textContent=caption;
+    this.outline.classList.toggle('caption-below',c.screen(r.rect).y<26);
     c.place(this.outline,{...c.screen(r.rect),width:width*c.viewport.zoom,height:height*c.viewport.zoom});
   }
   start(event) {
     const c=this.c,r=this.range;
-    if(!r||c.mode!=='normal'||c.timeline.interactive||event.ctrlKey||event.altKey||c.edit||
+    if(!r?.ids.length||c.mode!=='normal'||c.timeline.interactive||event.ctrlKey||event.altKey||c.edit||
         event.target.closest('button, a, .connector-point, .container-side, .container-title, .container-edge, .resize-handle, .scale-handle'))return false;
     const {x,y,width,height}=r.rect, p=c.point(event.clientX,event.clientY);
     if(p.x<x||p.x>x+width||p.y<y||p.y>y+height)return false;
@@ -105,13 +120,12 @@ window.SelectionRangeController = class {
     if(host?.id!==r.host)return false;
     event.preventDefault();
     c.elements.canvas.focus({preventScroll:true});
-    c.pointer={id:event.pointerId,type:'candidate',x:event.clientX,y:event.clientY,range:structuredClone(r),allVisible:event.shiftKey};
+    c.pointer={id:event.pointerId,type:'candidate',x:event.clientX,y:event.clientY,range:structuredClone(r)};
     return true;
   }
   prepare(pointer){
     const c=this.c;
-    this.preview(false);
-    const ids=pointer.allVisible?this.allHits():pointer.range.ids;
+    const ids=pointer.range.ids;
     if(!ids.length)return false;
     pointer.object=c.getObject(ids[0]);
     if(!pointer.object||ids.some(id=>!c.canEditObject(c.getObject(id))))return false;

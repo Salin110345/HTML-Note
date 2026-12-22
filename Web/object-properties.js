@@ -165,6 +165,30 @@
         icon.dataset.align = value;
         control.append(icon);
       }
+      const lists=group('段落与序号');
+      const select=this.listStyle=create('select');
+      select.id='object-property-list';
+      select.title='序号样式 · Enter 续项 · Tab 降级 · Shift+Tab 升级';
+      select.setAttribute('aria-label','序号样式');
+      const {variants,presets}=window.NoteRichLists;
+      const addGroup=(label,values,prefix='')=>{
+        const g=document.createElement('optgroup');
+        g.label=label;
+        for(const [value,caption] of Object.entries(values)){
+          const item=new Option(caption,prefix+value);
+          if(value==='mixed')item.disabled=true;
+          g.append(item);
+        }
+        select.append(g);
+      };
+      addGroup('段落',{mixed:'混合序号',none:'无序号'});
+      addGroup('多级方案',presets,'preset:');
+      addGroup('当前段落或所选段落',variants);
+      addGroup('统一列表中同级序号',variants,'level:');
+      select.addEventListener('change',()=>this.applyText('list',select.value));
+      lists.append(select);
+      button(lists,'outdent','减少缩进或提升列表层级 (Shift+Tab)','⇤','indent',-1);
+      button(lists,'indent','增加缩进或降低列表层级 (Tab)','⇥','indent',1);
       const highlight = group('文字高亮');
       this.highlight = create('input');
       this.highlight.id = 'object-property-highlight';
@@ -197,6 +221,8 @@
         control.title = state.canAlign ? title : '请选中整行文字，行首和行尾的空白可不选';
         pressed(key, state.align === value);
       }
+      this.listStyle.disabled = blocked;
+      if(this.listStyle.value!==state.list)this.listStyle.value=state.list;
       this.highlight.disabled = blocked;
       if (state.highlight && this.highlight.value !== state.highlight) this.highlight.value = state.highlight;
       pressed('applyHighlight', state.highlight === null ? null : Boolean(state.highlight));

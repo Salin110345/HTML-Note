@@ -64,7 +64,6 @@
       if (!this.page || this.timeline.interactive || this.pointer) return [];
       this.closeLayerMenu();
       this.closeTextEditor();
-      this.setSelectionKey(null);
       this.layerScope = null;
       this.ranges?.clear();
       const objects = this.layerObjectsForSelection();

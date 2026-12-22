@@ -18,7 +18,8 @@
 
   function controlBounds() {
     const rows = [...bar.querySelectorAll('.app-identity, #document-name:not([hidden]), #rename-note-input, #document-state, .document-actions button')].map(bounds);
-    require(rows.length === 12 && bar.querySelector('#toggle-review') && bar.querySelector('#show-note-folder')?.title === '打开所在文件夹',
+    require(rows.length === 17 && ['toggle-comment-visibility','toggle-review','toggle-rulers','ruler-more','toggle-versions','shortcut-help']
+      .every(id=>bar.querySelector('#'+id)) && bar.querySelector('#show-note-folder')?.title === '打开所在文件夹',
       'File bar missing a control or the note folder action');
     require(rows.every((item) => item.height > 0), 'A file operation control lacks its row height');
     require(rows.every((item) => near(item.height, rows[0].height)), 'File operation controls have different heights');
@@ -52,7 +53,12 @@
     handle.setPointerCapture = () => {};
     const origin = bounds(bar);
     const firstRow = controlBounds();
-    require(firstRow[0].top - origin.top < 14 && firstRow.every((item) => near(item.top, firstRow[0].top)),
+    // Narrow windows can wrap the second group even at full width. Every
+    // control must still share a baseline with its own row.
+    require(firstRow[0].top - origin.top < 14 && firstRow.every((item,index) =>
+      near(item.top, firstRow[0].top) || (index>0 &&
+        (near(item.top,firstRow[index-1].top) || item.top>=firstRow[index-1].bottom-1))) &&
+      (origin.width<1350 || firstRow.every(item=>near(item.top,firstRow[0].top))),
       'The controls are not aligned at the top of the full-width bar');
 
     const moved = dragBy(35);

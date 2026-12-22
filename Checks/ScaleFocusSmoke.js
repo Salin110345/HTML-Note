@@ -68,9 +68,13 @@
     move(c.items.get(inner.id),inner.x+5,inner.y+5);
     c.selectObject(inner,false);c.renderWorld();
     key('z');finish();centered(inner);
+    const innerView=view();
     key('Z',{shiftKey:true});finish();
-    check(view()===sheetView,'Shift+Z skipped parent selection');
-    key('Z',{shiftKey:true});finish();
+    check(view()===innerView,'Removed Shift+Z changed the view');
+    key('z');finish();
+    check(view()===sheetView,'Repeated Z skipped parent selection');
+    c.selectObject(a,false);c.renderWorld();
+    key('z');finish();
     check(view()===start && JSON.stringify(c.note)===saved && c.undoStack.length===priorUndo,'Focus changed page, undo or originals');
     const input = document.createElement('textarea');
     document.body.append(input);
@@ -104,7 +108,7 @@
     const opening=Math.min((area.clientWidth-24)/10680,(area.clientHeight-26)/5000,.108);
     check(Math.abs(c.viewport.zoom-opening)<1e-6,'Generated overview ignored canvas size');
     c.selection=new Set([a.id]);
-    key('z');finish();key('Z',{shiftKey:true});finish();
+    key('z');finish();key('z');finish();
     check(c.page.viewport.fitWidth===10680 && c.page.viewport.zoom===.081,'Temporary focus changed opening extent');
     c.zoomBy(2);
     check(!c.page.viewport.fitWidth && Math.abs(c.page.viewport.zoom-opening*2)<1e-6,'Manual zoom should keep its own view');

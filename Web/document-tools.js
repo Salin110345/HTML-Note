@@ -9,9 +9,19 @@ window.NoteDocuments = (() => {
   };
   const isSource = kind => ['code','table','text'].includes(kind);
 
-  // Keep math isolated from the small Markdown parser (including table pipes
+  // Keep math isolated from the Markdown parser (including table pipes
   // and emphasis), leaving code samples, escaped dollars and URLs intact.
-  function markdown(text, render) {
+  function markdown(text, fallback, renderImage) {
+    const render = (prepared, original = i=>i) => {
+      let body;
+      if (window.NoteMarkdownView && renderImage) {
+        try { body = NoteMarkdownView(prepared, original, renderImage); }
+        catch (error) { console.warn('使用基础 Markdown 预览',error); }
+      }
+      body ??= fallback(prepared,original);
+      body.commentSourceText=text;
+      return body;
+    };
     const formulas = [];
     const marker = '\uE000'+crypto.randomUUID()+'!';
     const pattern = /^\s*([\x60~]{3,})[^\n]*\n[\s\S]*?^\s*\1[ \t]*$|\x60+[^\x60\n]+\x60+|\\[\\$]|\\\((?:[^\n]*?)\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|(?<![\w$])\$(?![\s$])(?:\\.|[^\n\\$])+(?<!\s)\$(?![\d$])/gm;
@@ -53,6 +63,7 @@ window.NoteDocuments = (() => {
         const output = el('span',display ? 'math-display':'math-inline');
         output.dataset.formula = token;
         output.sourceOffset=original((textNode.preparedOffset??0)+match.index);
+        output.sourceEnd=output.sourceOffset+token.length;
         try {
           if (textNode.parentElement.closest('code,pre')) output.textContent = token;
           else window.katex.render(math,output,{displayMode:display,output:'html',strict:'ignore',
@@ -106,6 +117,7 @@ window.NoteDocuments = (() => {
 
   function table(text, separator) {
     const article = el('article','source-table'), grid = el('table');
+    article.commentSourceText=text;
     article.append(grid);
     let row=el('tr'), value='', quoted=false, count=0, cellStart=0;
     for(let i=0;i<=text.length;i++) {
@@ -116,6 +128,7 @@ window.NoteDocuments = (() => {
         if (++count>50000) {article.append('只预览前五万个单元格，双击可编辑完整源码。');break;}
         const cell=el(grid.firstChild?'td':'th','',value);
         cell.sourceOffset=cellStart;
+        if (cell.firstChild) cell.firstChild.sourceOffset=cellStart+(text[cellStart]==='"'?1:0);
         cellStart=i+1;
         row.append(cell);
         value='';
@@ -123,71 +136,6 @@ window.NoteDocuments = (() => {
       } else value+=c;
     }
     return article;
-  }
-
-  const keywords = /^(?:for|in|if|as|do|let|var|new|set|and|or|not|is|else|elif|while|break|continue|const|try|catch|except|finally|end|def|void|auto|int|float|long|double|bool|char|this|self|private|public|static|fn|async|await|case|switch|default|return|yield|class|interface|struct|enum|type|using|package|include|import|export|from|function|null|undefined|true|false|None|throw|raise|extends|select|where|group|by|order|insert|values|join|update|delete)$/i;
-  const tokens = /\/\/.*$|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60|\\[a-zA-Z]+|[#%].*$|[a-zA-Z_]\w*|\b\d+(?:\.\d+)?\b/g;
-  function highlight(target,line,filename) {
-    if (line.length>6000) {target.textContent=line;return;}
-    let start=0;
-    for(const hit of line.matchAll(tokens)) {
-      const t=hit[0];
-      const style = /^['"\x60]/.test(t) ? 's' :
-        /^(?:\/\/|\/\*|#)/.test(t) || (t[0]==='%' && /\.(?:m|tex|bib|sty|cls|latex)$/i.test(filename)) ? 'c' :
-        keywords.test(t)||t.startsWith('\\') ? 'k' : /^\d/.test(t) ? 'n' : '';
-      if(!style) continue;
-      target.append(line.slice(start,hit.index),el('span','source-'+style,t));
-      start=hit.index+t.length;
-    }
-    target.append(line.slice(start));
-  }
-  function source(text,attachment) {
-    const body=el('article','source-lines');
-    if(text.length>750000) {
-      const pre=el('pre','',text);
-      pre.sourceOffset=0;
-      body.append(pre);
-      return body;
-    }
-    const lines=text.split('\n'), rows=[], stack=[];
-    let offset=0;
-    lines.forEach((line,index)=>{
-      const node=el('div','source-line');
-      node.dataset.sourceLine=String(index+1);
-      node.sourceOffset=offset;
-      offset+=line.length+1;
-      rows.push(node);
-      if(attachment.kind==='code')highlight(node,line,attachment.name);
-      else node.textContent=line;
-      body.append(node);
-      if(attachment.kind!=='code')return;
-      const indent=line.search(/\S/);
-      if(indent<0)return;
-      while(stack.length&&indent<=stack.at(-1).indent) {
-        close(stack.pop().index,index);
-      }
-      if(/[{:[]\s*$/.test(line))stack.push({indent,index});
-    });
-    for(const item of stack) close(item.index,rows.length);
-    function close(start,end) {
-      if(end-start<2)return;
-      const mark = el('button','source-fold','');
-      mark.type='button';
-      mark.title='折叠或展开此段';
-      mark.setAttribute('aria-expanded','true');
-      mark.addEventListener('pointerdown',e=>e.stopPropagation());
-      mark.addEventListener('click',e=>{
-        e.stopPropagation();
-        const closed=mark.getAttribute('aria-expanded')==='true';
-        mark.setAttribute('aria-expanded',String(!closed));
-        for(let i=start+1;i<end;i++) {
-          const row=rows[i];
-          row.hidden=(row.foldDepth=(row.foldDepth||0)+(closed?1:-1))>0;
-        }
-      });
-      rows[start].prepend(mark);
-    }
-    return body;
   }
 
   // Preview-to-source positions are local to one frame, not to a file shared
@@ -281,6 +229,16 @@ window.NoteDocuments = (() => {
 
   function readCaret(editor) {
     const text=editor.value;
+    const view=editor.cmView;
+    if (view) {
+      const box=view.scrollDOM.getBoundingClientRect();
+      const at=view.state.selection.main.head;
+      const pos=view.coordsAtPos(at);
+      if(pos&&pos.top>=box.top&&pos.top<box.bottom)
+        return {offset:at,...local(box,pos.left,pos.top),left:view.scrollDOM.scrollLeft};
+      const middle=view.posAtCoords({x:box.left+box.width*.5,y:box.top+box.height*.5},false);
+      return {offset:middle??at,rx:.5,ry:.5,left:view.scrollDOM.scrollLeft};
+    }
     let offset=editor.selectionStart;
     let {x,y,lineHeight}=caretBox(editor,offset);
     y-=editor.scrollTop;
@@ -320,6 +278,7 @@ window.NoteDocuments = (() => {
   function restorePosition(preview,pos) {
     const article=preview.querySelector('article');
     if(!article||!pos)return;
+    article.scrollToSource?.(pos.offset);
     const candidates=article.querySelectorAll('.source-line,.source-table th,.source-table td,.source-lines pre');
     let target;
     if(candidates.length){
@@ -406,47 +365,35 @@ window.NoteDocuments = (() => {
     });
     panel.prepend(search);
     if(code) {
-      const area=el('div','source-editor'), backdrop=el('pre','source-overlay');
-      panel.append(area);
-      area.append(backdrop,editor);
-      backdrop.setAttribute('aria-hidden','true');
+      const api=NoteSourceLanguages, file=draft.attachment;
       editor.wrap='off';
-      const refresh=()=>{
-        const big=editor.value.length>300000;
-        area.classList.toggle('source-heavy',big);
-        if(big) {backdrop.replaceChildren();editor.lastSource=null;return;}
-        if(editor.value!==editor.lastSource) {
-          editor.lastSource=editor.value;
-          const lines=editor.value.split('\n');
-          const frag=document.createDocumentFragment();
-          for(const line of lines) {
-            const row=el('div','source-row');
-            if(draft.attachment.kind==='text')row.textContent=line;
-            else highlight(row,line,draft.attachment.name);
-            frag.append(row);
-          }
-          backdrop.replaceChildren(frag);
-        }
-        backdrop.style.width=editor.clientWidth+'px';
-        backdrop.style.height=editor.clientHeight+'px';
-        backdrop.scrollTop=editor.scrollTop;
-        backdrop.scrollLeft=editor.scrollLeft;
-      };
-      editor.refreshSource=refresh;
-      editor.addEventListener('scroll',refresh);
-      editor.addEventListener('input',refresh);
-      editor.addEventListener('compositionstart',()=>area.classList.add('composing'));
-      editor.addEventListener('compositionend',()=>{area.classList.remove('composing'); refresh();});
-      new ResizeObserver(refresh).observe(editor);
+      if(!draft.selection)editor.setSelectionRange(0,0);
       const wrap=action('自动换行',()=>{
         const on=editor.wrap==='off';
         editor.wrap=on?'soft':'off';
-        area.classList.toggle('wrapped',on);
-        wrap.setAttribute('aria-pressed',String(on));refresh();
+        wrap.setAttribute('aria-pressed',String(on));
+        editor.wrapSource?.(on);
       });
-      actions.append(action('查找替换',open),wrap,el('span','',draft.encoding || ''));
+      const select=api.picker(file,id=>editor.selectSyntax?.(id));
+      actions.append(select,action('查找替换',()=>editor.searchSource?editor.searchSource():open()),wrap,el('span','',draft.encoding || ''));
       panel.prepend(actions);
-      refresh();
+      let inactive=false;
+      editor.disposeSource=()=>{inactive=true;};
+      api.load().then(engine=>{
+        if(inactive || !editor.isConnected)return;
+        const ready=()=>{
+          if(inactive || !editor.isConnected)return;
+          engine.mount(editor,draft,api.current(file));
+          if(editor.wrap!=='off')editor.wrapSource(true);
+        };
+        if(draft.composing)editor.addEventListener('compositionend',ready,{once:true});
+        else ready();
+      }).catch(()=>{
+        if(inactive||!editor.isConnected)return;
+        select.disabled=true;
+        select.title='未能加载语法服务，已保留纯文本编辑。';
+        actions.append(el('span','attachment-error','纯文本模式'));
+      });
     }
 
     editor.addEventListener('keydown',e=>{
@@ -472,6 +419,6 @@ window.NoteDocuments = (() => {
     });
   }
   return { isSource,markdown,outline,editorTools,readPosition,placeCaret,readCaret,restorePosition,render(text,file){
-    return file.kind==='table'?table(text,/\.tsv$/i.test(file.name)?'\t':','):source(text,file);
+    return file.kind==='table'?table(text,/\.tsv$/i.test(file.name)?'\t':','):NoteSourceLanguages.preview(text,file);
   }};
 })();

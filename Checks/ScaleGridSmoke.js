@@ -55,6 +55,7 @@
     expect(different.gridSpacing === 100 && different.dotSpacing === 40 && pixels()[0] === 12 && pixels()[1] === 30,
       'Grid and dots must use independent screen intervals');
     update('background-mode', 'grid');
+    if(!option('snap-to-grid').checked) option('snap-to-grid').click();
     const checkSnap = (x, y, dx, dy) => {
       const snapped = canvas.snapBackground({x: x + 51, y: y + 27});
       expect(snapped.x === x + dx && snapped.y === y + dy, 'Wrong snap basis or origin ' + JSON.stringify(snapped));

@@ -33,7 +33,7 @@ internal static class WindowsSmoke
         string scenario = args[0];
         string directory = args[1];
         var extensionCases = new Dictionary<string, string> {
-            { "scaling", "Scaling" }, { "scale-grid", "ScaleGrid" }, { "scale-focus", "ScaleFocus" },
+            { "versions", "Versions" }, { "scaling", "Scaling" }, { "scale-grid", "ScaleGrid" }, { "scale-focus", "ScaleFocus" },
             { "container-title", "ContainerTitle" }, { "selection-actions", "SelectionActions" },
             { "adaptive-line", "AdaptiveLine" },
             { "interaction", "Interaction" }, { "fill", "Fill" }, { "brush", "Brush" }, { "sheet15", "Sheet15" },
@@ -185,6 +185,22 @@ internal static class WindowsSmoke
                         await view.ExecuteScriptAsync("document.documentElement.dataset.referenceStage='occupied'");
                     }
                     await CheckScriptResult(view, Char.ToLowerInvariant(test[0]) + test.Substring(1), "pass");
+                    if (scenario == "versions")
+                    {
+                        NoteFiles.FinishAssetSession(path);
+                        var md = Path.Combine(directory, "versions-HTML", "Markdown", "装载1.md");
+                        var replica = Path.Combine(directory, "历史副本-HTML", "Markdown", "装载1.md");
+                        if(File.Exists(md) || !File.ReadAllText(replica).Contains("留在原文"))
+                            throw new Exception("Unexpected live or exported Markdown");
+                        if(Directory.Exists(Path.Combine(directory, "历史副本-HTML","History"))) throw new Exception("Copy inherited history");
+                        var raw = await view.ExecuteScriptAsync("[...canvas.versions.graph.values()].find(n=>n.no===1).note.pages[0].layers[0].objects[0].attachment");
+                        var obj = NoteFiles.Json.Deserialize<Dictionary<string,object>>(raw);
+                        if(obj==null)throw new Exception("Missing attachment fixture");
+                        NoteFiles.Dispatch("syncAssets",NoteFiles.Obj("before",new object[0],"after",new object[]{obj}),path,IntPtr.Zero);
+                        if(!File.Exists(md)||!File.ReadAllText(md).Contains("留在原文"))throw new Exception("Cannot restore after reopening");
+                        NoteFiles.FinishAssetSession(path);
+                        if(File.Exists(md))throw new Exception("Discard should put the recovered asset back into the bin");
+                    }
                     if (scenario == "motion") await CheckMotionPointer(view);
                     if (scenario == "interaction")
                     {
@@ -229,9 +245,9 @@ internal static class WindowsSmoke
                     if (scenario == "container-title")
                     {
                         await view.ExecuteScriptAsync("canvas.history(); document.getElementById('save-file').click()");
-                        await Wait(view, "canvas.getObject('host').container.titleHeight === 48 && document.getElementById('document-state').textContent === '已保存'");
+                        await Wait(view, "Math.abs(canvas.getObject('host').container.titleHeight-38.4)<1e-6 && document.getElementById('document-state').textContent === '已保存'");
                         var sheet = (Dictionary<string,object>)SavedObjects(path).Single(o => NoteFiles.Str(o,"id") == "host")["container"];
-                        if (Convert.ToDouble(sheet["titleHeight"]) != 48)
+                        if (Math.Abs(Convert.ToDouble(sheet["titleHeight"])-38.4)>1e-6)
                             throw new Exception("Manual title height was not saved in the HTML file.");
                         Console.WriteLine("PASS manual sheet title height persisted to disk.");
                     }
@@ -325,7 +341,7 @@ internal static class WindowsSmoke
             await MouseInput(view,"mouseReleased",pos[0],pos[1],i);
             await Task.Delay(35);
         }
-        await Wait(view,"!!attachments.inline?.editor && document.activeElement===attachments.inline.editor");
+        await Wait(view,"!!attachments.inline?.editor && (document.activeElement===attachments.inline.editor || document.activeElement===attachments.inline.editor.cmView?.contentDOM)");
         await view.ExecuteScriptAsync("const pyInput=attachments.inline.editor; const pyIndex=pyInput.value.lastIndexOf('1');pyInput.setSelectionRange(pyIndex,pyIndex+1)");
         await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.insertText",NoteFiles.Json.Serialize(new {text="73"}));
         await Wait(view,"attachments.hasDrafts() && pyInput.value.includes('value = 73')");
@@ -531,10 +547,10 @@ internal static class WindowsSmoke
         {
             await Wait(view, "getComputedStyle(document.documentElement).getPropertyValue('--ui-font-size').trim() === '18px' && window.getDefaultTextFontSize() === 21 && getComputedStyle(document.getElementById('canvas')).backgroundColor === 'rgb(50, 70, 100)'");
             await Wait(view, "document.documentElement.dataset.canvasBackgroundMode === 'both' && parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--canvas-grid-gap')) === 25 && parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--canvas-dot-gap')) === 35");
-            await view.ExecuteScriptAsync("callHost('getAppearance').then(settings => { document.documentElement.dataset.schemeRestored = String(settings.customThemes.some(theme => theme.name === '夜读批注' && theme.id === settings.activeTheme) && !settings.canvasBackground.snapToGrid && settings.canvasBackground.snapToDots); });");
+            await view.ExecuteScriptAsync("callHost('getAppearance').then(settings => { document.documentElement.dataset.schemeRestored = String(settings.customThemes.some(theme => theme.name === '夜读批注' && theme.id === settings.activeTheme) && !settings.canvasBackground.snapToGrid && settings.canvasBackground.snapToDots && settings.reading?.titlePercent===82 && settings.reading?.imageLimit===610); });");
             await Wait(view, "document.documentElement.dataset.schemeRestored === 'true'");
             await view.ExecuteScriptAsync("document.getElementById('open-settings').click(); document.getElementById('settings-reset').click();");
-            await Wait(view, "document.getElementById('settings-font-size')?.value === '14' && window.getDefaultTextFontSize() === 16 && getComputedStyle(document.getElementById('canvas')).backgroundColor !== 'rgb(50, 70, 100)' && window.getCanvasSnapSettings().snapToGrid && window.getCanvasSnapSettings().snapToDots");
+            await Wait(view, "document.getElementById('settings-font-size')?.value === '14' && window.getDefaultTextFontSize() === 16 && window.getReadingSettings().titlePercent===70 && window.getReadingSettings().imageLimit===480 && getComputedStyle(document.getElementById('canvas')).backgroundColor !== 'rgb(50, 70, 100)' && !window.getCanvasSnapSettings().snapToGrid && !window.getCanvasSnapSettings().snapToDots && window.getCanvasSnapSettings().snapToGuides && window.getCanvasSnapSettings().snapToComponents");
             Console.WriteLine("PASS custom theme and snap choices survive restart; reset restores font, palette, and both snap targets.");
             return;
         }
@@ -870,7 +886,7 @@ internal static class WindowsSmoke
             const separate = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
             return Math.abs(items[0].x - 110) < 2 && Math.abs(items[0].y - 100) < 2 &&
                 items.every((item, i) => items.slice(i + 1).every(other => separate(item, other)));
-        })()") != "true") throw new Exception("Dropped attachments were not placed near the drop point without overlap.");
+        })()") != "true") throw new Exception("Dropped attachments were not placed near the drop point without overlap. " + await view.ExecuteScriptAsync("canvas.layer.objects.map(x=>[x.attachment.kind,x.x,x.y,x.width,x.height])"));
 
         await view.ExecuteScriptAsync("canvas.history()");
         await Wait(view, "canvas.page.layers.length === 1 && canvas.objects.length === 0");
@@ -1462,7 +1478,7 @@ internal static class WindowsSmoke
         await Wait(view, @"(() => {
           const [parent, mark] = canvas.layer.objects;
           return canvas.layer.objects.length === 2 && parent.id === 'html-fixture' &&
-            parent.x === 82 && parent.y === 70 && parent.width === 290 && parent.height === 210 &&
+            parent.x === 82 && parent.y === 70 && parent.width === 400 && parent.height === 300 &&
             mark.type === 'rectangle' && mark.noFill && Math.abs(mark.x - drawStart.x) < 1 &&
             Math.abs(mark.y - drawStart.y) < 1 && Math.abs(mark.width - 74) < 1 && Math.abs(mark.height - 43) < 1;
         })()");
