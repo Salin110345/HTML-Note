@@ -18,13 +18,29 @@
   const panels = [...workspace.querySelectorAll('[data-panel]')].map((element) => ({
     element, home: element.dataset.dock, state: {}, grip: element.querySelector('.panel-grip'), menu: document.createElement('div')
   }));
+  const layers = panels.find(panel => panel.element.dataset.panel === 'layers');
+  const layerTab = Object.assign(document.createElement('button'), {
+    id: 'toggle-layers', type: 'button', textContent: '图层', title: '展开图层栏', hidden: true
+  });
+  const foldLayers = Object.assign(document.createElement('button'), {
+    id: 'collapse-layers', type: 'button', textContent: '−', title: '收起图层栏'
+  });
+  if (layers) {
+    layers.element.id = 'layers-panel';
+    for (const button of [layerTab, foldLayers]) {
+      button.setAttribute('aria-controls', layers.element.id);
+      button.setAttribute('aria-label', button.title);
+    }
+    layers.element.querySelector('.layers-heading').append(foldLayers);
+    layers.element.after(layerTab);
+  }
 
   function readState(panel, original) {
     Object.assign(panel.state, {
       dock: slots.has(original?.dock) ? original.dock : panel.home,
       vertical: original?.vertical === true,
       collapsed: ['timeline','review','versions'].includes(panel.element.dataset.panel) ? original?.collapsed !== false :
-        panel.element.dataset.panel === 'files' && original?.collapsed === true,
+        ['files','layers'].includes(panel.element.dataset.panel) && original?.collapsed === true,
       sizes: original?.sizes && typeof original.sizes === 'object' ? original.sizes : {},
     });
   }
@@ -61,7 +77,18 @@
       else element.style.removeProperty(`--panel-${property}`);
     }
     if (element.parentElement !== slots.get(dock)) slots.get(dock).append(element);
-    if (['files','timeline','review','versions'].includes(element.dataset.panel)) {
+    if (panel === layers) {
+      if (layerTab.parentElement !== element.parentElement) element.after(layerTab);
+      layerTab.hidden = !state.collapsed;
+      if (dock === 'floating') {
+        layerTab.dataset.edge = size.x + size.width / 2 > workspace.clientWidth / 2 ? 'right' : 'left';
+        layerTab.style.top = `${size.y}px`;
+      } else {
+        delete layerTab.dataset.edge;
+        layerTab.style.removeProperty('top');
+      }
+    }
+    if (['files','layers','timeline','review','versions'].includes(element.dataset.panel)) {
       const name = element.dataset.panel === 'files' ? 'file-directory' : element.dataset.panel;
       element.hidden = state.collapsed;
       document.getElementById('toggle-' + name).setAttribute('aria-expanded', String(!state.collapsed));
@@ -171,7 +198,7 @@
       });
       menu.append(stretch);
     }
-    if (['files','timeline','review','versions'].includes(element.dataset.panel)) {
+    if (['files','layers','timeline','review','versions'].includes(element.dataset.panel)) {
       const name = element.dataset.panel === 'files' ? 'file-directory' : element.dataset.panel;
       const toggle = document.getElementById('toggle-' + name);
       const setCollapsed = (collapsed) => {

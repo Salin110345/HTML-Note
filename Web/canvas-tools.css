@@ -33,7 +33,6 @@
 .dock-panel.layers[data-orientation="horizontal"] .layers-list-heading { border-top: 0; }
 
 .canvas[data-mode="draw"] { cursor: crosshair; }
-.canvas[data-mode="delete"] { cursor: not-allowed; }
 .canvas.pan-ready, .canvas.pan-ready * { cursor: grab !important; }
 .canvas.panning, .canvas.panning *, .canvas.dragging-objects, .canvas.dragging-objects * { cursor: grabbing !important; }
 .canvas-object.text-object { cursor: move; }
@@ -86,7 +85,6 @@
 .connector-line, .connector-arrow { stroke-width: 2.2; }
 .connector-hit { stroke: transparent; stroke-width: 13; pointer-events: stroke; cursor: move; }
 .canvas[data-mode="draw"] .canvas-object, .canvas[data-mode="draw"] .connector-hit { cursor: crosshair; }
-.canvas[data-mode="delete"] .canvas-object, .canvas[data-mode="delete"] .connector-hit { cursor: not-allowed; }
 .text-editor { cursor: text !important; }
 .rich-editor {
   white-space: pre-wrap;
@@ -119,6 +117,7 @@
 @keyframes attach-flash { 0% { opacity: 0; } 15% { opacity: 1; } 72% { opacity: .75; } 100% { opacity: 0; } }
 @keyframes flow-flash { from { stroke-dashoffset: 40; } to { stroke-dashoffset: -20; } }
 .confetti-burst, .confetti-burst i { position: absolute; }
+.confetti-burst.external-burst { position: fixed; pointer-events: none; z-index: 2147483646; }
 .confetti-burst i { width: 6px; height: 5px; border-radius: 1px; animation: confetti-burst 650ms cubic-bezier(.07,.82,.32,1) both; }
 .confetti-burst .confetti-ribbon { width: 5px; height: 14px; border-radius: 35% 6% 35% 6%; }
 @keyframes confetti-burst { from { opacity: 1; transform: translate(0, 0) rotate(0); } to { opacity: 0; transform: translate(var(--burst-x), var(--burst-y)) rotate(var(--burst-turn)); } }

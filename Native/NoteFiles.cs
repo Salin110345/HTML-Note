@@ -80,10 +80,17 @@ internal static partial class NoteFiles
 
     internal static Dictionary<string, object> Read(string path)
     {
+        return ReadNoteData(path, false);
+    }
+
+    internal static Dictionary<string, object> ReadNoteData(string path, bool localLayerOnly)
+    {
         var fullPath = Path.GetFullPath(path);
         string html;
         using (var reader = new StreamReader(fullPath, Utf8, true))
         {
+            if (localLayerOnly && reader.BaseStream.Length > 4 * 1024 * 1024)
+                throw new InvalidDataException("协作文件超过 4 MB，请用「＋AI」手动导入。");
             var buffer = new char[4096];
             var count = reader.ReadBlock(buffer, 0, buffer.Length);
             var prefix = new string(buffer, 0, count);
@@ -96,6 +103,8 @@ internal static partial class NoteFiles
         if (end < 0) throw new InvalidDataException("这份笔记的 HTML 数据不完整。");
         var payload = Json.DeserializeObject(html.Substring(content, end - content)) as Dictionary<string, object>;
         var note = ValidateNote(Get(payload, "note"));
+        // Local collaboration never follows a source-supplied path or loads its assets.
+        if (localLayerOnly) return Wrap(fullPath, note, ProjectRoot, Hash(html));
         var projectRoot = Str(payload, "projectRoot");
         if (String.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) projectRoot = ProjectRoot;
         return Wrap(fullPath, note, projectRoot, Hash(html));

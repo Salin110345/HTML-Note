@@ -17,9 +17,9 @@
     }
     throw new Error(byId('settings-save-status').textContent);
   };
-  const defaults = value => value?.inertia && value.trails && value.ruler &&
+  const defaults = value => value?.inertia && value.trails && value.ruler && value.confetti && value.confettiStrength===50 &&
     value.strength === 50 && value.rebound === 50 && value.trailStrength === 50;
-  const changed = value => value?.inertia === false && value.trails && value.ruler === false &&
+  const changed = value => value?.inertia === false && value.trails && value.ruler === false && !value.confetti && value.confettiStrength===75 &&
     value.strength === 82 && value.rebound === 0 && value.trailStrength === 100;
   const expected = { trail:'#135864', ruler:'#113355', text:'#5E297B', 'label-background':'#DAA185' };
   const checkColors = () => Object.entries(expected).every(([key,value]) => color(key) === value);
@@ -35,6 +35,9 @@
     update(motion('strength'),82);
     update(motion('rebound'),0);
     update(motion('trail-strength'),100);
+    update(motion('confetti-strength'),75);
+    motion('confetti').click();
+    check(motion('confetti-strength').disabled,'Confetti setting left slider enabled');
     motion('inertia').click();
     motion('trails').click();
     check(motion('strength').disabled && motion('rebound').disabled && motion('trail-strength').disabled, 'Disabled switches left sliders enabled');

@@ -24,7 +24,7 @@
   const groups = [
     ['界面背景', [
       ['body-background', '应用背景'], ['topbar-background', '文件栏'], ['toolbar-background', '工具栏'],
-      ['layers-background', '图层栏'], ['floating-background', '浮动面板'], ['dialog-background', '对话框'],
+      ['layers-background', '图层栏'], ['layer-group-color','图层组背景'], ['layer-row-color','图层背景'], ['layer-inner-color','容器图层背景'],  ['floating-background', '浮动面板'], ['dialog-background', '对话框'],
       ['popup-background', '浮动菜单'], ['overlay-color', '遮罩'], ['shadow-color', '阴影']
     ]],
     ['文字与控件', [
@@ -55,12 +55,13 @@
     ]]
   ];
   const motionDefaults = Object.freeze({
-    inertia: true, strength: 50, rebound: 50, trails: true, trailStrength: 50, ruler: true
+    inertia: true, strength: 50, rebound: 50, trails: true, trailStrength: 50, ruler: true, confetti: true, confettiStrength: 50
   });
   const motionGroups = [
     { key: 'inertia', title: '边缘惯性震荡', ranges: [['strength', '震荡强度'], ['rebound', '回弹速度']] },
     { key: 'trails', title: '移动速度线', ranges: [['trailStrength', '速度线强度']],
       colors: [['motion-trail', '速度线颜色']] },
+    { key: 'confetti', title: '剪切和删除时播放礼花', ranges: [['confettiStrength', '礼花强度']] },
     { key: 'ruler', title: '移动距离标注', colors: [
       ['motion-ruler', '刻度线颜色'], ['motion-text', '距离文字颜色'], ['motion-label-background', '文字背景颜色']
     ] }
@@ -71,11 +72,79 @@
   const pendingKey = `${storageKey}-pending`;
   const root = document.documentElement;
   const defaults = new Map(keys.map((key) => [key, getComputedStyle(root).getPropertyValue(`--${key}`).trim().toUpperCase()]));
+  const defaultPreset = {
+    "id": "navy-coral",
+    "name": "藏蓝珊瑚",
+    "colors": {
+      "body-background": "#F3F6FB",
+      "topbar-background": "#0E2B53",
+      "toolbar-background": "#FFFFFF",
+      "layers-background": "#F1F5FB",
+      "layer-group-color": "#DEE7F4",
+      "layer-row-color": "#FFFFFF",
+      "layer-inner-color": "#F7F9FD",
+      "floating-background": "#FFFFFF",
+      "dialog-background": "#FFFFFF",
+      "popup-background": "#FFFFFF",
+      "overlay-color": "#0E2B53",
+      "shadow-color": "#0E2B53",
+      "body-text": "#0E2B53",
+      "muted-text": "#506580",
+      "icon-color": "#2D4D73",
+      "border-color": "#CBD7E6",
+      "divider-color": "#DFE7F1",
+      "input-background": "#FFFFFF",
+      "input-text": "#0E2B53",
+      "button-background": "#FFFFFF",
+      "button-text": "#15375E",
+      "button-border": "#CBD7E6",
+      "primary-background": "#0E2B53",
+      "primary-text": "#FFFFFF",
+      "hover-background": "#FFF1E5",
+      "hover-text": "#0E2B53",
+      "pressed-background": "#FDD7A6",
+      "pressed-text": "#0E2B53",
+      "selected-background": "#FFE6C9",
+      "selected-text": "#0E2B53",
+      "selection-accent": "#E04E43",
+      "focus-color": "#B63B35",
+      "success-text": "#156553",
+      "error-text": "#A02C3A",
+      "error-hover-background": "#FFE8E7",
+      "time-accent": "#D44237",
+      "time-panel": "#F7F9FD",
+      "time-light": "#FE6256",
+      "time-ghost": "#6F839D",
+      "history-add": "#156553",
+      "history-remove": "#A02C3A",
+      "history-change": "#245D94",
+      "canvas-background": "#FFFCF7",
+      "canvas-grid-line": "#EFECE5",
+      "canvas-grid": "#D8D3C9",
+      "canvas-chrome-background": "#FFFFFF",
+      "connector-guide": "#D44237",
+      "connector-highlight": "#FE6256",
+      "alignment-guide": "#256BA7",
+      "ruler-guide": "#AA4D38",
+      "binding-label": "#245D94",
+      "container-link": "#657C9C",
+      "flash-glow": "#FE6256",
+      "flash-core": "#FDD7A6",
+      "preview-background": "#FFFFFF",
+      "preview-text": "#152E4E",
+      "preview-detail-background": "#F1F5FB",
+      "motion-trail": "#FE6256",
+      "motion-ruler": "#2D4D73",
+      "motion-text": "#0E2B53",
+      "motion-label-background": "#FDD7A6"
+    }
+  };
   const presets = [
     { id: 'light', name: '浅色', colors: {} },
+    defaultPreset,
     { id: 'dark', name: '深色', colors: {
       'time-accent':'#80CFBA', 'time-panel':'#202831','time-light':'#93D8CC','time-ghost':'#B3C7D5', 'body-background': '#171D24', 'topbar-background': '#202831', 'toolbar-background': '#232C36',
-      'layers-background': '#1C242D', 'floating-background': '#27313C', 'dialog-background': '#232C36',
+      'layers-background': '#1C242D', 'layer-group-color':'#364653','layer-row-color':'#2C3845','layer-inner-color':'#23303D', 'floating-background': '#27313C', 'dialog-background': '#232C36',
       'popup-background': '#27313C', 'overlay-color': '#080E17', 'shadow-color': '#070C12',
       'body-text': '#EEF3F8', 'muted-text': '#B7C5D4', 'icon-color': '#9FC5D3',
       'border-color': '#455563', 'divider-color': '#3A4653', 'input-background': '#18212B', 'input-text': '#F0F4F9',
@@ -90,7 +159,7 @@
     } },
     { id: 'warm', name: '暖纸色', colors: {
       'time-accent':'#805135','time-panel':'#FBF3E5','time-light':'#A36F3A','time-ghost':'#907B70', 'body-background': '#F7F0E4', 'topbar-background': '#F2E7D5', 'toolbar-background': '#FBF3E5',
-      'layers-background': '#F4EBDB', 'floating-background': '#FFF9F0', 'dialog-background': '#FFFAF2',
+      'layers-background': '#F4EBDB', 'layer-group-color':'#E2D1B9','layer-row-color':'#FFF9F0','layer-inner-color':'#F9F0E0', 'floating-background': '#FFF9F0', 'dialog-background': '#FFFAF2',
       'popup-background': '#FFF9EF', 'overlay-color': '#4B3725', 'shadow-color': '#523D29',
       'body-text': '#382C22', 'muted-text': '#715D4C', 'icon-color': '#765743',
       'border-color': '#D8C3AB', 'divider-color': '#E3D2BC', 'input-background': '#FFFAF2', 'input-text': '#382C22',
@@ -225,6 +294,13 @@
   window.getReadingSettings = () => current.reading;
   window.getObjectScaleStep = () => current.objectScaleStep;
   window.getDefaultTextFontSize = () => current.defaultTextFontSize;
+  window.getDrawingTheme = () => current.activeTheme;
+  // A custom copy keeps its own paint history. Match the original canvas
+  // color for its starting pens without adding fields to appearance.json.
+  window.getDrawingBase = () => {
+    const paper = current.colors['canvas-background'] ?? defaults.get('canvas-background');
+    return presets.find(p => (p.colors['canvas-background'] ?? defaults.get('canvas-background')) === paper)?.id ?? 'light';
+  };
   window.getMotionSettings = () => current.motion;
 
   apply();
@@ -309,11 +385,16 @@
       if (item.motion) theme.motion = normalizeMotion(item.motion);
       customThemes.push(theme);
     }
-    const activeTheme = ids.has(value?.activeTheme) ? value.activeTheme : 'light';
+    // Legacy color-only settings are edits of the light base. Only a fresh
+    // profile starts from the new preset. Keep explicit choices on restart.
+    const savedColors = value?.colors && typeof value.colors === 'object' ? value.colors : null;
+    const fallback = savedColors ? 'light' : defaultPreset.id;
+    const activeTheme = ids.has(value?.activeTheme) ? value.activeTheme : fallback;
+    const colors = savedColors ?? presets.find(preset => preset.id === activeTheme)?.colors;
     const sequence = value?.nextThemeNumber;
     const nextThemeNumber = Number.isSafeInteger(sequence) && sequence >= 1 ? sequence : customThemes.length + 1;
     return {
-      fontSize, colors: palette(value?.colors), activeTheme, customThemes, nextThemeNumber,
+      fontSize, colors: palette(colors), activeTheme, customThemes, nextThemeNumber,
       motion: normalizeMotion(value?.motion),
       defaultTextFontSize: validTextFontSize(textSize) ? textSize : defaultTextFontSize,
       reading: normalizeReading(value?.reading),
@@ -347,6 +428,7 @@
       window.dispatchEvent(new CustomEvent('reading-settings',{detail:current.reading}));
     }
     root.style.setProperty('--ui-font-size', `${current.fontSize}px`);
+    root.toggleAttribute('data-navy-coral', current.colors['topbar-background'] === '#0E2B53' && (current.activeTheme === 'navy-coral' || current.colors['body-text'] === '#0E2B53'));
     root.dataset.canvasBackgroundMode = current.canvasBackground.mode;
     for (const { key, css } of backgroundFields) {
       root.style.setProperty(css, `${current.canvasBackground[key]}px`);
@@ -360,6 +442,10 @@
     }
     const [r, g, b] = rgbText(current.colors['body-background'] ?? defaults.get('body-background')).split(', ').map(Number);
     root.style.colorScheme = .2126 * r + .7152 * g + .0722 * b < 128 ? 'dark' : 'light';
+    if (root.dataset.drawingTheme !== current.activeTheme) {
+      root.dataset.drawingTheme = current.activeTheme;
+      window.dispatchEvent(new Event('drawing-theme-change'));
+    }
   }
 
   function setStatus(message, problem = false) {
@@ -576,6 +662,7 @@
     // The three original themes use 40/48/48 distinct paints. The extras
     // round out their green, blue and warm accent ramps without changing UI.
     const accents = {
+      'navy-coral':["#FF948D","#FFA29A","#1D3D66","#446187","#DCE7F6","#FFC2BE","#133760","#89A8CA","#B6CBE3","#D6E2F3","#FFF6ED","#F5BF7E","#ED975A","#F9BCB3","#FFD8D1","#7E241F","#FFF7F5","#93BFBA","#368C85","#4E80B0"],
       light:['#DBEFE7','#B6DDCC','#82BDAA','#3C8874','#13483D','#DBE7F7','#97B7E2','#4E72AC','#F2D99D','#BD6953'],
       dark:['#42699E','#F4CF89'],
       warm:['#6C8B76','#ADC4AC']
@@ -845,7 +932,7 @@
     const section = element('details', 'settings-group settings-motion');
     section.id = 'settings-motion';
     section.setAttribute('name', 'appearance-colors');
-    section.append(element('summary', '', '移动效果'));
+    section.append(element('summary', '', '移动效果与删除礼花'));
     const update = (key, value, field) => change({ ...current, motion: { ...current.motion, [key]: value } }, field);
     for (const { key, title, ranges, colors } of motionGroups) {
       const panel = element('div', 'settings-motion-panel');
@@ -881,7 +968,7 @@
       section.append(panel);
     }
     const actions = element('div', 'settings-motion-actions');
-    actions.append(element('span', '', '另存为自定义方案时会一并保存移动效果。'),
+    actions.append(element('span', '', '另存为自定义方案时会一并保存移动效果和礼花设置。'),
       button('settings-motion-reset', '恢复默认动效', () => {
         const colors = { ...current.colors };
         for (const key of motionColors) delete colors[key];
@@ -955,6 +1042,7 @@
     const sample = element('div', 'settings-sample');
     sample.append(element('strong', '', '图层 1'), element('span', '', '文字示例 Aa 123，。！？'));
     body.append(window.ModeHint.options());
+    if (window.NoteLayoutGrid) body.append(window.NoteLayoutGrid.settings());
     if (window.buildHtmlOptions) body.append(window.buildHtmlOptions());
     body.append(buildThemeControls(), size, buildBackgroundControls(), scaleStep, textSize, buildReading(), sample, buildMotionControls(),
       element('p', 'settings-instruction', '点击色块选色，或输入 HEX 与 RGB。'));
@@ -978,7 +1066,7 @@
     status.setAttribute('role', 'status');
     footer.append(button('settings-reset', '恢复默认', () => {
       closeThemeEditor();
-      change({ ...current, fontSize: 14, defaultTextFontSize, activeTheme: 'light', colors: {},
+      change({ ...current, fontSize: 14, defaultTextFontSize, activeTheme: defaultPreset.id, colors: defaultPreset.colors,
         canvasBackground: backgroundDefaults, motion: motionDefaults, reading: normalizeReading(), objectScaleStep: defaultScaleStep });
       save();
     }), status);

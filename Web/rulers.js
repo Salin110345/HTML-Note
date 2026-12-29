@@ -23,6 +23,17 @@ window.NoteRulers = (() => {
   const unit = scope => scope?.layers && !scope.viewport && scope.displayScale>0 ? scope.displayScale : 1;
   const origin = (scope,axis) => scope?.viewport?0:(scope?.[axis]||0);
   const world = (scope,g) => origin(scope,g.axis)+g.position*unit(scope);
+  function placeAt(o,scope,a,target,k){
+    const r=geometry.rotatedRect(o,scope),delta=target-r[a]-k*r[size[a]];
+    const shift=geometry.rotatePoint({x:a==='x'?delta:0,y:a==='y'?delta:0},{x:0,y:0},scope.rotation);
+    o.x+=shift.x;o.y+=shift.y;
+  }
+  function drawProjected(target,fragment,s,c){
+    if(!s?.rotation){target.replaceChildren(fragment);return}
+    const p=c.screen(geometry.center(s));
+    const group=svgNode('g',{transform:'rotate('+s.rotation+' '+p.x+' '+p.y+')'});
+    group.append(fragment);target.replaceChildren(group);
+  }
   const guides = scope => Array.isArray(scope?.rulers) ? scope.rulers.filter(valid) : [];
   const validBindings = g => Array.isArray(g.bindings) ? g.bindings.filter(b=>b&&typeof b.id==='string'&&[0,.5,1].includes(b.edge)) : [];
   const handle = (object,name,fn) => {
@@ -138,9 +149,10 @@ window.NoteRulers = (() => {
       });
       // Manual changes to sheet boundaries preserve the world positions of its guides.
       handle(c.containers,'setRect',(base,host,...args)=>{
-        const s=host.container, x=s.x, y=s.y;
+        const s=host.container, p=geometry.worldPoint(s,{x:s.x,y:s.y});
         base(host,...args);
-        for(const g of guides(s))g.position+=((g.axis==='x'?x:y)-s[g.axis])/unit(s);
+        const local=geometry.localPoint(s,p);
+        for(const g of guides(s))g.position+=(local[g.axis]-s[g.axis])/unit(s);
       });
       handle(c,'finishPointer',(base,e,...args)=>{
         if(!c.pointer||e&&c.pointer.id!==e.pointerId)return base(e,...args);
@@ -209,7 +221,7 @@ window.NoteRulers = (() => {
       for(const g of list){
         const moving=this.drag?.g===g&&this.drag.moved;
         const a=g.axis,b=other(a),x=this.screen(a,world(s,g)),strip=this.strips[a].strip;
-        if(x<-.5||x>(a==='x'?strip.clientWidth:strip.clientHeight)+.5)continue;
+        if(!s.rotation&&(x<-.5||x>(a==='x'?strip.clientWidth:strip.clientHeight)+.5))continue;
         visible.add(g.id);
         let pin=this.pins.get(g.id);
         if(!pin){
@@ -247,7 +259,7 @@ window.NoteRulers = (() => {
           }
         }
       }
-      this.lineGroup.replaceChildren(fragment);
+      drawProjected(this.lineGroup,fragment,s,this.c);
     }
     ticks(a,z,offset){
       const {strip,marks}=this.strips[a],w=strip.clientWidth,h=strip.clientHeight;
@@ -317,10 +329,10 @@ window.NoteRulers = (() => {
       }
       const p=this.c.point(e.clientX,e.clientY),v=this.c.viewport;
       d.erase=!!(e.clientX<r.left-6||e.clientY<r.top-6||e.clientX>r.right+6||e.clientY>r.bottom+6);
-      let raw=p[a];
+      let raw=geometry.localPoint(d.scope,p)[a];
       if(e.ctrlKey&&!d.erase){
         const limits={x:null,y:null};limits[a]={};
-        raw=this.snap(d,p,limits)[a];
+        raw=geometry.localPoint(d.scope,this.snap(d,p,limits))[a];
       }
       d.position=Math.round((raw-origin(d.scope,a))/unit(d.scope)*1000)/1000;
       d.world=origin(d.scope,a)+d.position*unit(d.scope);
@@ -365,6 +377,7 @@ window.NoteRulers = (() => {
       const s=this.scope,remove=new Set(items.filter(g=>!g.locked));
       if(!remove.size)return;
       this.commit(()=>{
+        this.c.confettiAt(Array.from(remove,g=>this.pins.get(g.id)).filter(item=>item?.isConnected),true);
         s.rulers=guides(s).filter(g=>!remove.has(g));
         if(!s.rulers.length)delete s.rulers;
         for(const g of remove)this.selected.delete(g.id);
@@ -387,9 +400,9 @@ window.NoteRulers = (() => {
         }
         const selectEdge=o=>edge??[0,.5,1].sort((l,r)=>Math.abs(o[a]+o[sizeKey]*l-v)-Math.abs(o[a]+o[sizeKey]*r-v))[0];
         for(const o of objects){
-          const k=selectEdge(o);
+          const k=selectEdge(geometry.rotatedRect(o,this.scope));
           (g.bindings??=[]).push({id:o.id,edge:k});
-          o[a]=v-k*o[sizeKey];
+          placeAt(o,this.scope,a,v,k);
         }
       });
     }
@@ -408,7 +421,7 @@ window.NoteRulers = (() => {
         const target=world(local,g);
         for(const b of entries){
           const obj=direct.get(b.id);
-          if(!geometry.isLine(obj))obj[a]=target-b.edge*obj[size[a]];
+          if(!geometry.isLine(obj))placeAt(obj,local,a,target,b.edge);
         }
       });
     }
@@ -549,7 +562,11 @@ window.NoteRulers = (() => {
       const omit=new Set([...src,ptr?.object,ptr?.host,ptr?.line]);
       const sourceIds=new Set(src.map(o=>o.id));
       if(ptr?.type==='objects'){
-        const box=c.containers.objectBounds(src,0);
+        const box=c.containers.objectBounds(src,0,scope);
+        if(box&&ptr.origin&&(scope?.rotation||src.some(o=>o.rotation))){
+          const local=geometry.localPoint(scope,ptr.origin);
+          ctx.shift={x:box.left-local.x,y:box.top-local.y};
+        }
         if(box){ctx.width=box.right-box.left;ctx.height=box.bottom-box.top}
       }else if(ptr?.type==='container'){
         ctx.width=ptr.initial.width;ctx.height=ptr.initial.height;
@@ -559,7 +576,7 @@ window.NoteRulers = (() => {
         for(const o of layer.objects){
           if(omit.has(o)||!c.timeline.visible(o)||!c.items.has(o.id))continue;
           if(geometry.isLine(o)&&(sourceIds.has(o.start?.objectId)||sourceIds.has(o.end?.objectId)))continue;
-          const r=geometry.isLine(o)||o.type==='text'?c.containers.objectBounds([o],0):null;
+          const r=geometry.isLine(o)||o.rotation||scope.rotation||o.type==='text'?c.containers.objectBounds([o],0,scope):null;
           const box=r?{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top}:o;
           if(![box.x,box.y,box.width,box.height].every(good))continue;
           ctx.boxes.push({x:box.x,y:box.y,width:box.width,height:box.height});
@@ -589,6 +606,9 @@ window.NoteRulers = (() => {
     snap(ptr,p,limits={},scope=this.layoutScope(ptr)){
       if(!scope)return p;
       const prefs=window.getCanvasSnapSettings(),ctx=this.context(ptr,scope,prefs);
+      const rawPoint=p;
+      p=geometry.localPoint(scope,p);
+      if(ctx.shift)p={x:p.x+ctx.shift.x,y:p.y+ctx.shift.y};
       const z=this.c.viewport.zoom,t=prefs.snapRange/z,r={...p};
       const offset={x:origin(scope,'x'),y:origin(scope,'y')};
       const localLimits={};
@@ -657,7 +677,10 @@ window.NoteRulers = (() => {
         else if(prefs.snapToGrid||prefs.snapToDots)r[a]=grid[a]+offset[a];
       }
       this.annotate(ctx,r,hits);
-      return r;
+      if(ctx.shift){r.x-=ctx.shift.x;r.y-=ctx.shift.y}
+      const dest=geometry.worldPoint(scope,r);
+      for(const a of axes)if(limits[a]===null)dest[a]=rawPoint[a];
+      return dest;
     }
     annotate(ctx,p,hits) {
       const frag=document.createDocumentFragment();
@@ -682,7 +705,7 @@ window.NoteRulers = (() => {
           text.textContent=fmt(h.gap/unit(ctx.scope));frag.append(text);
         }
       }
-      this.guides.replaceChildren(frag);
+      drawProjected(this.guides,frag,ctx.scope,this.c);
     }
   }
   // A cloned page or nested frame must own independent guide ids and bindings.

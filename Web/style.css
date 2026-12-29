@@ -9,6 +9,9 @@
   --topbar-background: #F8FAFC;
   --toolbar-background: #FCFEFF;
   --layers-background: #FAFCFC;
+  --layer-group-color: #E0E9E7;
+  --layer-row-color: #FFFFFF;
+  --layer-inner-color: #F5F8FA;
   --floating-background: #FFFFFF;
   --dialog-background: #FFFFFF;
   --popup-background: #FFFFFF;
@@ -91,10 +94,7 @@ button:disabled { cursor: wait; opacity: .55; }
 .topbar-resize:focus-visible { outline: 2px solid var(--focus-color); outline-offset: -2px; }
 .app-identity, .app-mark, #document-name, #document-state, #rename-note-input, .document-actions button { height: var(--file-control-height); }
 .app-identity { display: flex; align-items: center; gap: 7px; flex: none; font-size: 1em; }
-.app-mark { width: var(--file-control-height); border-radius: 7px; background: var(--primary-background); position: relative; }
-.app-mark::before, .app-mark::after { content: ''; position: absolute; width: 23%; height: 23%; border-radius: 1px; background: var(--primary-text); }
-.app-mark::before { left: 20%; top: 24%; }
-.app-mark::after { right: 20%; bottom: 24%; }
+.app-mark { flex: none; width: var(--file-control-height); background: url("HtmlNotes.svg") center / contain no-repeat; }
 .document-heading { min-width: min(10rem, 100%); display: flex; align-items: flex-start; gap: 8px; flex: 1; padding-left: 12px; border-left: 1px solid var(--divider-color); font-size: var(--ui-small-size); }
 #document-name, #document-state { line-height: var(--file-control-height); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #document-name[hidden] { display: none; }

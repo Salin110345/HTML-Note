@@ -216,31 +216,46 @@ internal static partial class Preview
                 var id=(string)rel.Attribute("Id");
                 var target=(string)rel.Attribute("Target");
                 if (id==null || target==null || target.Contains("..") || target.Contains("\\") ||
-                    rel.Attribute("TargetMode")!=null || !target.StartsWith("media/",StringComparison.OrdinalIgnoreCase)) continue;
+                    !String.Equals((string)rel.Attribute("TargetMode") ?? "Internal","Internal",StringComparison.OrdinalIgnoreCase)) continue;
+                if (target.StartsWith("/word/media/",StringComparison.OrdinalIgnoreCase)) target=target.Substring(6);
+                if (!target.StartsWith("media/",StringComparison.OrdinalIgnoreCase)) continue;
                 files[id]="word/"+Uri.UnescapeDataString(target);
             }
         }
         public void Append(StringBuilder html, XElement drawing)
         {
+            var before = html.Length;
             foreach (var part in drawing.Descendants().Where(e=>e.Name.LocalName=="blip"||e.Name.LocalName=="imagedata"))
             {
                 var rel = part.Attributes().FirstOrDefault(a => a.Name.LocalName == "embed" || a.Name.LocalName == "id");
                 string path;
-                if (rel==null || !files.TryGetValue(rel.Value,out path)) continue;
+                if (rel==null || !files.TryGetValue(rel.Value,out path))
+                { Missing(html,"图片未嵌入或引用失效"); continue; }
                 var entry = archive.GetEntry(path);
                 var extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
                 if (extension=="jpg") extension="jpeg";
                 if (entry==null || entry.Length>budget || !new[]{"jpeg","png","gif","bmp","webp"}.Contains(extension))
-                { html.Append("<span>（请在原版中查看图片）</span>"); continue; }
+                { Missing(html,entry==null?"未找到图片":"图片过大或格式暂不支持"); continue; }
+                try
+                {
                 using (var stream = entry.Open())
                 using (var reader = new BinaryReader(stream))
                 {
                     var data = reader.ReadBytes((int)entry.Length);
                     budget -= data.Length;
+                    if (data.Length==0 || data.Length!=entry.Length) { Missing(html,"图片数据不完整"); continue; }
                     html.Append("<img alt=\"文档插图\" src=\"data:image/").Append(extension)
                         .Append(";base64,").Append(Convert.ToBase64String(data)).Append("\">");
                 }
+                }
+                catch (InvalidDataException) { Missing(html,"图片数据损坏"); }
+                catch (IOException) { Missing(html,"无法读取图片"); }
             }
+            if (html.Length==before) Missing(html,"此插图需在原件中查看");
+        }
+        private static void Missing(StringBuilder html,string reason)
+        {
+            html.Append("<span class=\"word-missing\">").Append(reason).Append("</span>");
         }
     }
 }

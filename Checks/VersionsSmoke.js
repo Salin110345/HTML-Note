@@ -39,6 +39,24 @@
   ok(copy.note.pages[0].layers[0].objects[0].attachment.ref.startsWith('历史副本-HTML/'),'cloned media');
   const data=await callHost('historyLoad',{revision:documentData.revision});
   ok(NoteVersions.decode(data.payload).graph.size===6,'deleted copy history preserved');
+  // Removing history preserves the current note and does not restore or
+  // recycle any attachments. Undo and redo it after reopening the note.
+  const noteAtCut=JSON.stringify(c.note);
+  v.requestCut(v.head);
+  v.confirmCut();
+  ok(JSON.stringify(c.note)===noteAtCut,'delete history without touching canvas or files');
+  await saveDocument();
+  const cut=await callHost('historyLoad',{revision:documentData.revision});
+  ok(NoteVersions.decode(cut.payload).graph.size===7,'cut saved with undo records');
+  const savedDoc=await callHost('inspectNote',{path});
+  openDocument({...savedDoc,path,revision:documentData.revision});
+  await v.ready;
+  ok(v.head.prune?.length===1 && v.discarded().size===1 && c.layer.objects.length===0,'cut survives reopen');
+  c.history();
+  ok(v.head.no===5&&v.discarded().size===0&&!c.layer.objects.length,'undo after reopen');
+  c.history(true);
+  ok(v.head.no===6&&v.discarded().size===1&&!c.layer.objects.length,'redo after reopen');
+  await v.persist();
   root.versionsSmoke='pass';
  }catch(e){root.versionsSmoke=String(e.stack||e)}
 })();

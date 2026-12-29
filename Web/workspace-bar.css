@@ -1,0 +1,67 @@
+/* One row for window navigation, tab labels and file actions. The two
+   scrollports are unrelated. No scrollbar gutter is reserved in either. */
+body.home-active .lib-top,body.home-active .document-actions,body:not(.home-active) .home-actions{display:none!important}
+body.home-active .library-home{grid-template-rows:minmax(0,1fr)}
+body.home-active .library-home .lib-sidebar{grid-row:1}
+/* The top inset sits outside the centered controls. The 4px lower
+   resize grip and the existing button heights stay unchanged. */
+:root{--topbar-inset:9px}
+.topbar {--bar-min:calc(var(--file-control-height) + 10px);min-height:calc(var(--bar-min) + var(--topbar-inset) + 4px);user-select:none}
+.topbar .topbar-content{flex:1 1 auto;display:flex;flex-wrap:nowrap;align-items:stretch;min-width:0;min-height:0;padding:0 12px;padding-top:var(--topbar-inset);gap:0;color:var(--body-text)}
+#workspace-home{display:grid;place-items:center;background:none;border:0;flex:none;padding:0 8px;border-radius:0;height:var(--bar-min)}
+#workspace-home .app-mark{display:block;width:calc(var(--file-control-height) - 2px);height:calc(var(--file-control-height) - 2px)}
+#workspace-home:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,currentColor 13%,transparent)}
+.workspace-tabs,.topbar .topbar-scroll{position:relative;overflow:auto;overscroll-behavior:contain;scrollbar-width:auto;scrollbar-gutter:auto;min-height:0}
+.workspace-tabs{display:flex;align-items:flex-start;flex:none;width:25%;max-width:calc(100% - 230px);overflow-y:hidden;font:550 var(--ui-small-size) var(--ui-font)}
+.workspace-tab,.workspace-tabs .document-heading{
+  display:flex;align-items:center;flex:none;min-width:0;max-width:none;gap:4px;cursor:pointer;
+  position:relative;box-sizing:border-box;height:calc(var(--bar-min) - 7px);margin-top:2px;
+  padding:0 4px 0 7px;border:0;border-radius:7px;color:var(--muted-text);font-size:inherit;white-space:nowrap
+}
+.workspace-tab::after{content:'';width:1px;background:var(--divider-color);position:absolute;right:0;top:22%;height:56%}
+.workspace-tab:hover{background:color-mix(in srgb,var(--body-text) 9%,transparent)}
+.workspace-tab.current{background:color-mix(in srgb,var(--body-text) 13%,transparent);color:var(--body-text);box-shadow:inset 0 -2px var(--primary-background)}
+.workspace-tab.current::after{display:none}
+.workspace-tab:focus-visible{outline:2px solid var(--focus-color);outline-offset:-2px}
+.workspace-tab .tab-name,.workspace-tabs #document-name,.workspace-tabs .document-heading:has(#document-state[data-pending="true"]) #document-name{
+  display:block;flex:1;min-width:0;max-width:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;line-height:var(--file-control-height);cursor:default
+}
+.workspace-tabs #rename-note-input{min-width:2em;max-width:none;width:0;flex:1}
+.workspace-tab.current:has(#rename-note-input){min-width:min(100%,16em)}
+.workspace-tabs #document-state,.workspace-tabs #document-state[data-pending=true],.tab-dot{
+  position:relative;display:grid;place-items:center;width:12px;max-width:12px;height:100%;padding:0;flex:none;font-size:0;overflow:hidden;background:none
+}
+.workspace-tabs #document-state::before,.tab-dot::before{content:'';display:block;width:7px;height:7px;border-radius:50%;background:transparent}
+.workspace-tabs #document-state::before{border:1.5px solid var(--muted-text);box-sizing:border-box;width:9px;height:9px}
+.workspace-tabs #document-state:hover::before{outline:3px solid color-mix(in srgb,var(--body-text) 22%,transparent)}
+.workspace-tabs #document-state[data-pending=true]::before,.tab-dot.pending::before{background:var(--primary-background);border-color:var(--primary-background)}
+.workspace-tabs #document-state[data-error=true]::before{background:var(--error-text);border-color:var(--error-text);border-radius:2px}
+.workspace-tab .tab-close{flex:none;display:grid;place-items:center;background:none;border:0;padding:0;width:20px;height:21px;font-size:15px;line-height:1;color:inherit;border-radius:5px}
+.workspace-tab .tab-close:hover{background:color-mix(in srgb,currentColor 17%,transparent)}
+#tab-split{flex:none;display:grid;place-items:center;cursor:col-resize;touch-action:none;width:10px}
+#tab-split::before{content:'';border-radius:3px;background:var(--divider-color);width:2px;height:58%}
+#tab-split:hover::before,#tab-split:focus-visible::before{background:var(--focus-color);width:3px}
+.topbar .topbar-scroll{flex:1;min-width:0;display:flex;align-items:flex-start}
+/* Auto margins share spare height inside the scrollport. When a custom
+   grid overflows, its first row stays reachable at scrollTop 0. */
+.topbar .document-actions,.home-actions{display:flex;flex:none;margin-block:auto;gap:4px;align-items:center;flex-wrap:nowrap;width:max-content;max-width:none;min-height:calc(var(--bar-min) - 5px)}
+.topbar .document-actions button,.home-actions button{font-size:var(--ui-small-size);padding-inline:7px;white-space:nowrap;height:var(--file-control-height);flex:none}
+.topbar .document-actions #new-note,.home-actions [data-home-action=new]{font-size:1.18em;padding:0 6px;line-height:1}
+.window-commands{display:flex;align-items:stretch;flex:none;height:var(--bar-min)}
+.window-drag-space{flex:none;width:clamp(18px,2.6vw,48px)}
+.window-commands button{width:clamp(30px,3.2vw,45px);border:0;border-radius:0;display:grid;place-items:center;background:transparent;color:var(--body-text);padding:0}
+.window-commands svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.2;fill:none}
+.window-commands button:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
+.window-commands [data-win=exit]:hover{background:#c42b1c;color:white}
+.topbar .topbar-resize{height:4px;border-bottom:1px solid var(--divider-color)}
+.topbar .topbar-resize::after{height:2px;bottom:0;width:34px}
+.workspace-tabs::-webkit-scrollbar,.topbar-scroll::-webkit-scrollbar{width:5px;height:5px}
+.workspace-tabs::-webkit-scrollbar-track,.topbar-scroll::-webkit-scrollbar-track{background:transparent;margin:0}
+.workspace-tabs::-webkit-scrollbar-thumb,.topbar-scroll::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--body-text) 42%,transparent);border-radius:4px}
+.workspace-tabs::-webkit-scrollbar-thumb:hover,.topbar-scroll::-webkit-scrollbar-thumb:hover{background:var(--body-text)}
+.workspace-message{position:fixed;z-index:30000;top:calc(var(--ui-font-size) + 37px + var(--topbar-inset));left:56px;max-width:min(88vw,38em);background:var(--popup-background);color:var(--body-text);font-size:var(--ui-small-size);padding:7px 11px;border-radius:8px;box-shadow:0 3px 15px #0002;overflow-wrap:anywhere;pointer-events:none}
+.workspace-message.error{color:var(--error-text)}
+@media(max-width:900px){.topbar .document-actions button,.home-actions button{padding-inline:5px}.topbar .document-actions,.home-actions{gap:3px}}
+
+
+.workspace-tabs .document-heading[hidden],.workspace-tabs #document-name[hidden]{display:none!important}

@@ -103,13 +103,15 @@
       }
 
       this.toggle.addEventListener('click', () => {
-        if (!this.objects.length || this.dialog.open) return;
+        if ((!this.objects.length && !this.sheet) || this.dialog.open) return;
+        this.canvas.layoutGrid?.detachProperties?.(true);
         this.dialog.append(this.panel);
         this.dialog.showModal();
         this.toggle.setAttribute('aria-expanded', 'true');
       });
       this.dialog.addEventListener('close', () => {
         this.inline.append(this.panel);
+        this.canvas.layoutGrid?.detachProperties?.(false);
         this.toggle.setAttribute('aria-expanded', 'false');
         this.arrange();
         this.canvas.restoreRichSelection();
@@ -119,12 +121,12 @@
       this.resizeObserver.observe(toolbar);
       for (const control of this.toolControls) this.resizeObserver.observe(control);
       this.dockObserver = new MutationObserver(() => this.arrange());
-      this.dockObserver.observe(toolbar, { attributes: true, attributeFilter: ['data-orientation', 'data-dock'] });
+      this.dockObserver.observe(toolbar, { attributes: true, attributeFilter: ['data-orientation', 'data-dock', 'data-bar-custom'] });
     }
 
     isTextControl(target) {
       if (!(target instanceof Element)) return false;
-      return !!target.closest('.note-color-dialog') || this.toggle.contains(target) || this.dialog.contains(target) || this.textControls.contains(target) ||
+      return !!target.closest('.note-color-dialog,[data-lg-rich],.lg-menu,.lg-handle') || this.toggle.contains(target) || this.dialog.contains(target) || this.textControls.contains(target) ||
         this.fields.get('fontSize').row.contains(target) || this.fields.get('textColor').row.contains(target) ||
         target === this.inline || target === this.panel || target === this.controls;
     }
@@ -193,7 +195,7 @@
       this.highlight = create('input');
       this.highlight.id = 'object-property-highlight';
       this.highlight.type = 'color';
-      this.highlight.value = '#ffea86';
+      this.highlight.value = window.NoteDrawMemory.highlight();
       this.highlight.title = '选择高亮颜色';
       NoteColorEditor.bind(this.highlight,this.colorOptions('highlight'));
       this.highlight.setAttribute('aria-label', this.highlight.title);
@@ -203,6 +205,10 @@
       button(highlight, 'clearHighlight', '取消高亮', '×', 'highlight', '');
       button(this.textControls, 'clear', '清除文字格式', '清除格式');
       this.refreshLabelControls = window.NoteLineLabels.addBackgroundControls(this, group);
+      window.addEventListener('drawing-theme-change', () => {
+        if (this.objects.length) this.refresh(this.objects);
+        else this.highlight.value = window.NoteDrawMemory.highlight();
+      });
     }
 
     refreshTextControls(state, blocked) {
@@ -224,7 +230,9 @@
       this.listStyle.disabled = blocked;
       if(this.listStyle.value!==state.list)this.listStyle.value=state.list;
       this.highlight.disabled = blocked;
-      if (state.highlight && this.highlight.value !== state.highlight) this.highlight.value = state.highlight;
+      // A picker suggestion is not a command to highlight the text.
+      const highlight = state.highlight || window.NoteDrawMemory.highlight(this.objects[0]);
+      if (this.highlight.value !== highlight) this.highlight.value = highlight;
       pressed('applyHighlight', state.highlight === null ? null : Boolean(state.highlight));
       this.textButtons.get('clearHighlight').disabled = blocked || state.highlight === '';
     }
@@ -385,31 +393,45 @@
       });
     }
 
+    get customLayout() { return this.toolbar.dataset.barCustom === 'true'; }
+
     arrange() {
       const open = this.dialog.open;
-      const selected = this.objects.length > 0;
+      const selected = this.objects.length > 0 || !!this.sheet;
       if (!selected && open) this.dialog.close();
-      const font = parseFloat(getComputedStyle(document.documentElement).fontSize) || 14;
-      const heading = this.heading.querySelector('h2');
-      const grip = this.heading.querySelector('.panel-grip');
-      const leftWidth = this.toolControls.reduce((sum, control) => sum + control.scrollWidth, 0);
-      const space = this.toolbar.clientWidth - leftWidth - heading.offsetWidth - grip.offsetWidth - 80;
-      const inline = selected && !open && this.toolbar.dataset.orientation === 'horizontal' && space >= font * 15;
+      let inline = false;
+      if (selected && !open && !this.customLayout && this.toolbar.dataset.orientation === 'horizontal') {
+        const font = parseFloat(getComputedStyle(document.documentElement).fontSize) || 14;
+        const heading = this.heading.querySelector('h2');
+        const grip = this.heading.querySelector('.panel-grip');
+        const leftWidth = this.toolControls.reduce((sum, control) => sum + control.scrollWidth, 0);
+        const space = this.toolbar.clientWidth - leftWidth - heading.offsetWidth - grip.offsetWidth - 80;
+        inline = space >= font * 15;
+      }
       if (selected) this.toolbar.dataset.propertiesLayout = inline ? 'inline' : 'compact';
       else delete this.toolbar.dataset.propertiesLayout;
-      if (inline) this.inline.style.maxHeight = `${Math.max(...this.toolControls.map((control) => control.offsetHeight))}px`;
       this.inline.hidden = !inline;
       this.toggle.hidden = !selected || inline;
     }
 
     refresh(objects) {
-      const nextSelection = objects.map((object) => object.id).join(',');
+      const c=this.canvas;
+      this.sheet=!objects.length && !c.selection.size && !c.timeline.interactive &&
+        c.containers.picked && c.containers.activeHost()===c.containers.picked ? c.containers.picked : null;
+      const nextSelection = this.sheet ? 'sheet:'+this.sheet.id : objects.map((object) => object.id).join(',');
       const sameSelection = nextSelection === this.selection;
       this.selection = nextSelection;
       this.objects = objects;
       if (!sameSelection) this.arrange();
       this.rich = objects.length === 1 ? this.canvas.richState(objects[0]) : null;
       if (!objects.length) {
+        if(this.sheet){
+          this.message.hidden=true;
+          this.panel.removeAttribute('data-rich');
+          for(const f of this.fields.values())f.row.hidden=true;
+          this.textControls.hidden=true;
+          this.fillControls.row.hidden=true;
+        }
         this.canvas.scaling?.refresh([],false,false);
         return;
       }
@@ -526,7 +548,7 @@
     }
 
     commitEdits() {
-      if (this.inline.hidden && !this.dialog.open) return;
+      if (this.inline.hidden && !this.dialog.open && !this.customLayout) return;
       if (!this.fillControls.row.hidden && document.activeElement?.id === 'object-property-transparency')
         this.fillControls.submit();
       for (const [key, field] of this.fields) {
@@ -541,7 +563,7 @@
         return;
       }
       if (event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
-        const scroller = this.dialog.open ? this.dialog : this.inline;
+        const scroller = this.dialog.open ? this.dialog : this.customLayout ? this.content : this.inline;
         if (!scroller.hidden && scroller.scrollHeight > scroller.clientHeight) {
           event.preventDefault();
           scroller.scrollTop += event.deltaY || event.deltaX;

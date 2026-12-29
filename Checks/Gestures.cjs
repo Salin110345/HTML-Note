@@ -158,19 +158,24 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
     await drag(loc,32,8,['Alt','Shift']);
     assert.deepEqual(await pos('md'),[594,70]);
     console.log('PASS document header and dedicated controls, Markdown selection and forced drag');
-    for(const mode of ['normal','draw','delete','comment']){
-      await p.evaluate(mode=>canvas.setMode(mode,false),mode);
+    for(const [shortcut,mode] of [['t','normal'],['Shift','draw'],['e','draw'],['Shift+Tab','comment']]){
+      await p.keyboard.press(shortcut);
+      assert.equal(await p.evaluate(()=>canvas.mode),mode,shortcut);
       const [x,y]=await pos('md');
       await drag(await client(x+103,y+31),23,13,['Alt']);
       assert.deepEqual(await pos('md'),[x+23,y+13],mode);
       assert.deepEqual(await p.evaluate(()=>[canvas.mode,canvas.objects.length,!!canvas.comments.drag,!!canvas.comments.draft]),[mode,3,false,false]);
     }
-    await p.evaluate(()=>{canvas.setMode('normal',false);canvas.selectObject(f('shape'),true);canvas.renderWorld()});
+    for(const [shortcut,mode] of [['Shift','draw'],['Shift','normal'],['Shift+Tab','comment'],['Shift+Tab','normal']]){
+      await p.keyboard.press(shortcut);
+      assert.equal(await p.evaluate(()=>canvas.mode),mode,shortcut);
+    }
+    await p.evaluate(()=>{canvas.selectObject(f('shape'),true);canvas.renderWorld()});
     const [x,y]=await pos('md');
     await drag(await client(150,504),19,8,['Alt']);
     assert.deepEqual(await pos('shape'),[119,493]);
     assert.deepEqual(await pos('md'),[x+19,y+8]);
-    console.log('PASS Alt move in all four modes, multiselect and modifier release');
+    console.log('PASS Shift and Shift+Tab, E ignored, Alt move in all three modes, multiselect and modifier release');
     await p.evaluate(()=>{
       const source=box('anchor',60,110);
       source.comments=[{id:'bubble',anchor:{kind:'object',rect:{x:0,y:0,width:1,height:1}},

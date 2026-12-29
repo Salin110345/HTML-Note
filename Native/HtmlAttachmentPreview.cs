@@ -71,6 +71,11 @@ namespace HtmlNotes
                     const send = window.parent.postMessage.bind(window.parent);
                     const reportPage = () => send({ channel, type: 'html-notes-preview-page', url: location.href }, editor);
                     window.addEventListener('DOMContentLoaded', reportPage, { capture: true, once: true });
+                    window.addEventListener('DOMContentLoaded', () => {
+                        const style = document.createElement('style');
+                        style.textContent = '::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{border:3px solid transparent;background:rgba(118,129,146,.66);background-clip:padding-box;border-radius:10px}::-webkit-scrollbar-thumb:hover,::-webkit-scrollbar-thumb:active{border-width:1px}';
+                        document.head?.append(style);
+                    }, { once: true });
                     window.addEventListener('hashchange', reportPage);
                     window.addEventListener('popstate', reportPage);
                     window.addEventListener('keydown', event => {

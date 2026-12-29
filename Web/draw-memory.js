@@ -3,8 +3,20 @@
 // The drawing defaults belong to this installation. Neither the remembered
 // object's identity nor any other per-tool state is written into note HTML.
 window.NoteDrawMemory = (() => {
-  const storageKey = 'html-notes-drawing-paints-v2';
-  const oldKey = 'html-notes-drawing-paints-v1';
+  // v1/v2 were global. Leave those records untouched for rollback and start
+  // each theme with fresh, independent pens. Never consult these on rendering.
+  const prefix = 'html-notes-drawing-paints-v3:';
+  const theme = () => window.getDrawingTheme?.() ?? 'navy-coral';
+  const palettes = {
+    'navy-coral': {fill:'#fff1e5', outline:'#2d4d73', line:'#d44237', text:'#0e2b53', highlight:'#fdd7a6'},
+    light: {fill:'#ffffff', outline:'#3d8375', line:'#155b51', text:'#20262e', highlight:'#b6ddcc'},
+    dark: {fill:'#27313c', outline:'#18212b', line:'#175f54', text:'#18212b', highlight:'#93d8cc',
+      inside:'#eef3f8', insideHighlight:'#355853', label:'#eef3f8'},
+    warm: {fill:'#fff9f0', outline:'#90613e', line:'#825337', text:'#382c22', highlight:'#e7cfb1'}
+  };
+  const palette = () => palettes[theme()] ?? palettes[window.getDrawingBase?.()] ?? palettes.light;
+  const banks = new Map();
+  const editThemes = new WeakMap();
   const drafts = new WeakMap();
   const swaps = new WeakMap();
   const tools = new Set(['text','curve',...window.NoteGeometry.types.flatMap(row=>row.tools.map(([id])=>id))]);
@@ -46,49 +58,46 @@ window.NoteDrawMemory = (() => {
   const validEntry = entry => typeof entry?.owner === 'string' && typeof entry.id === 'string' &&
     entry.paint && typeof entry.paint === 'object';
 
-  // The old rectangle held the last pen (either tool), rectangleFill the
-  // last solid frame. Give both tools that initial pen but never let the
-  // same object drive both. A missing owner denotes a color-only preset.
-  function migrate(data) {
-    if (!data || typeof data !== 'object') return {};
-    const {rectangle:pen,rectangleFill:body,...rest} = data;
-    if (!validEntry(pen) && !validEntry(body)) return rest;
-    const penIsHollow = validEntry(pen) && (!validEntry(body) ||
-      pen.owner !== body.owner || pen.id !== body.id);
-    const detached = {owner:'',id:''};
-    const outline = validEntry(pen) ? paints('hollowRectangle',pen.paint) : {};
-    rest.rectangle = {...(validEntry(body) ? body : detached),
-      paint:{...(validEntry(body) ? body.paint : {}),...outline}};
-    rest.hollowRectangle = {...(penIsHollow ? pen : detached), paint:outline};
-    return rest;
-  }
-  function load() {
-    const current = new Map();
+  function bank(id) {
+    if (banks.has(id)) return banks.get(id);
+    const memory = new Map();
     try {
-      const stored = localStorage.getItem(storageKey);
-      const data = stored == null ? migrate(JSON.parse(localStorage.getItem(oldKey))) : JSON.parse(stored);
+      const data = JSON.parse(localStorage.getItem(prefix + id));
       for (const [slot, entry] of Object.entries(data ?? {})) {
         if (!tools.has(slot) || !validEntry(entry)) continue;
-        current.set(slot, {owner:entry.owner, id:entry.id, paint:paints(slot,entry.paint)});
+        memory.set(slot, {owner:entry.owner, id:entry.id, paint:paints(slot,entry.paint)});
       }
     } catch { /* Use in-memory defaults when storage is unavailable. */ }
-    return current;
+    banks.set(id,memory);
+    return memory;
   }
-  let memory = load();
-  function save() {
-    try { localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(memory))); }
+  function save(id) {
+    try { localStorage.setItem(prefix + id, JSON.stringify(Object.fromEntries(bank(id)))); }
     catch { /* A storage error must not interrupt editing or undo. */ }
   }
   window.addEventListener('storage', event => {
-    if (!event.key || event.key === storageKey) memory = load();
+    if (!event.key) banks.clear();
+    else if (event.key.startsWith(prefix)) banks.delete(event.key.slice(prefix.length));
   });
 
+  function highlight(object) {
+    const p = palette();
+    return p.insideHighlight && object && !object.noFill && window.NoteGeometry.shapes[object.type]
+      ? p.insideHighlight : p.highlight;
+  }
+  function labelColor() { const p = palette(); return p.label ?? p.fill; }
+
   function apply(tool, drawing) {
-    if (!drawing) return drawing;
+    if (!drawing || !tools.has(tool)) return drawing;
+    const p = palette(), entry = bank(theme()).get(tool);
+    const line = window.NoteGeometry.isLine({type:tool});
+    const filled = !line && tool !== 'text' && tool !== 'hollowRectangle';
     const result = {...drawing};
-    const entry = memory.get(tool);
     if (entry) Object.assign(result, paints(tool,entry.paint));
     if (tool === 'hollowRectangle') result.noFill = true;
+    if (tool !== 'text') result.stroke ??= line ? p.line : p.outline;
+    if (filled && !result.noFill) result.fill ??= p.fill;
+    result.textColor ??= filled && !result.noFill ? p.inside ?? p.text : p.text;
     return result;
   }
 
@@ -96,22 +105,24 @@ window.NoteDrawMemory = (() => {
     tool ??= object.type === 'rectangle' && object.noFill ? 'hollowRectangle' : object.type;
     if (!tools.has(tool)) return;
     const undo = c.undoStack?.at(-1);
+    const id = theme(), memory = bank(id);
     const entry = {owner:owner(c), id:object.id, paint:paints(tool,object)};
-    if (undo) swaps.set(undo,{slot:tool,from:entry,to:memory.get(tool)});
+    if (undo) swaps.set(undo,{id,slot:tool,from:entry,to:memory.get(tool)});
     memory.set(tool,entry);
-    save();
+    save(id);
   }
 
   // A placement has a corresponding undo snapshot. Restore the preceding
   // source on undo and the new one on redo, unless another tab superseded it.
   function swap(snapshot, previous) {
-    const {slot,from,to} = swaps.get(snapshot);
+    const {id,slot,from,to} = swaps.get(snapshot);
+    const memory = bank(id);
     const current = memory.get(slot);
     if (current?.id !== from?.id || current?.owner !== from?.owner) return;
-    if (previous) swaps.set(previous,{slot,from:to,to:current});
+    if (previous) swaps.set(previous,{id,slot,from:to,to:current});
     if (to) memory.set(slot,to);
     else memory.delete(slot);
-    save();
+    save(id);
   }
 
   function watched(note, ids) {
@@ -132,7 +143,14 @@ window.NoteDrawMemory = (() => {
       swaps.delete(c.note);
       return;
     }
-    if (!c.note || !memory.size) return;
+    if (!c.note) return;
+    // History may be traversed after a theme switch. Keep a color edit and
+    // its inverse in the same bank, without tagging the saved object.
+    const id = editThemes.get(c.note) ?? theme();
+    editThemes.delete(c.note);
+    if (previous) editThemes.set(previous,id);
+    const memory = bank(id);
+    if (!memory.size) return;
     const source = owner(c);
     const ids = new Set();
     for (const entry of memory.values()) if (entry.owner === source) ids.add(entry.id);
@@ -146,8 +164,7 @@ window.NoteDrawMemory = (() => {
       const old = before?.get(entry.id);
       // Opening, moving or merely restoring a shape does not choose a color.
       if (before && !old) continue;
-      // After migration an older solid frame may have a different pen from
-      // the remembered one. Only an explicit change to a property replaces it.
+      // Moving or editing the text must not replace an unrelated paint.
       if (old) {
         const prev = paints(slot,old);
         for (const key of new Set([...Object.keys(entry.paint),...Object.keys(paint)])) {
@@ -160,20 +177,26 @@ window.NoteDrawMemory = (() => {
       memory.set(slot,{...entry,paint});
       changed = true;
     }
-    if (changed) save();
+    if (changed) save(id);
   }
 
   function rebase(c,path) {
     if (!path) return;
     const prior = owner(c), next = pathKey(path);
     if (prior === next) return;
+    // Rebase banks first: some snapshots share these entry objects.
+    for (const id of new Set([...Object.keys(palettes),...banks.keys(),theme()])) {
+      let changed = false;
+      for (const entry of bank(id).values()) {
+        if (entry.owner === prior) { entry.owner = next; changed = true; }
+      }
+      if (changed) save(id);
+    }
     for (const snapshot of [...c.undoStack,...c.redoStack]) {
       const {from,to} = swaps.get(snapshot) ?? {};
       if (from?.owner === prior) from.owner = next;
       if (to?.owner === prior) to.owner = next;
     }
-    for (const entry of memory.values()) if (entry.owner === prior) entry.owner = next;
-    save();
   }
-  return {apply,placed,sync,rebase};
+  return {apply,placed,sync,rebase,highlight,labelColor};
 })();

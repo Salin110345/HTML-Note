@@ -11,7 +11,7 @@
   .document-actions button{padding-inline:4px}
   .document-actions{column-gap:3px}
   .document-heading{min-width:min(8rem,100%)}
-  .app-mark{display:none}
+  .app-identity .app-mark{display:none}
 }
 .reading-controls{display:grid; gap:10px; margin-bottom:8px}
 .reading-controls select{border-radius:5px;padding:4px 7px;background:var(--layers-background);color:inherit;border:1px solid var(--border-color)}

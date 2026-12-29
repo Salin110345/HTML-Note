@@ -43,7 +43,41 @@
 .paged-reader .paged-menu .paged-tabs { flex-wrap:wrap; }
 .paged-bar-handle { cursor:ns-resize; position:absolute; bottom:-2px; left:0; width:100%; height:5px; touch-action:none; }
 .paged-side-handle { cursor:ew-resize; position:absolute; right:-2px; top:0; width:5px; height:100%; touch-action:none; }
-.paged-body { display:flex; flex:1; overflow:hidden; min-height:0; }
+.paged-body { position:relative; display:flex; flex:1; overflow:hidden; min-height:0; }
+.paged-rail { position:absolute; z-index:1; right:0; top:0; bottom:0; width:12px; pointer-events:none; }
+.paged-reader .paged-thumb-grip {
+  position:absolute; right:0; padding:0; width:12px; border:0; touch-action:none;
+  pointer-events:auto; cursor:default; background:transparent!important;
+}
+.paged-thumb-grip::before {
+  content:''; position:absolute; inset:0 3px 0 5px; border-radius:10px;
+  background:#718199bc; box-shadow:0 0 0 1px #fff7;
+}
+.paged-thumb-grip:is(:hover,:active)::before { inset-inline:1px; background:#556881; }
+.paged-scroll:focus { outline:none; }
+.paged-reader .word-missing {
+  display:inline-flex; gap:.45em; align-items:center; flex-wrap:wrap; margin:.25em 0;
+  padding:.3em .6em; border:1px dashed var(--border-color); border-radius:.3em;
+  background:var(--preview-detail-background); color:var(--preview-text);
+}
+.word-missing button { text-decoration:underline; }
+.paged-find {
+  position:absolute; z-index:5; top:0; right:0; max-width:100%; padding:.35em;
+  color:var(--body-text); background:var(--layers-background); border:1px solid var(--border-color);
+  box-shadow:0 .2em .75em #0002; border-radius:0 0 0 .44em; display:flex; align-items:center;
+  gap:.25em; font-size:clamp(9px,calc(.49 * var(--pg-title)),18px);
+}
+.paged-find > span { white-space:nowrap; }
+.paged-find .paged-find-info { font-variant-numeric:tabular-nums; font-size:.9em; }
+.paged-reader .paged-find input {
+  cursor:text; min-width:2em; width:10em; background:var(--input-background);
+  color:var(--input-text); border-color:var(--border-color);
+}
+.paged-reader .paged-find button { flex:none; padding-inline:.35em; }
+.pg-tiny .paged-find { flex-wrap:wrap; }
+.pg-tiny .paged-find input { flex:1; width:55%; }
+::highlight(paged-result) { background-color:rgba(255,175,31,.59); }
+.paged-highlight { background-color:rgba(255,175,31,.54); }
 .paged-side {
   position:relative; z-index:1; width:var(--pg-width); flex:none;
   border-inline-end:1px solid var(--border-color);
@@ -54,7 +88,11 @@
   height:100%; overflow:auto; overscroll-behavior:contain; overflow-anchor:none;
   scrollbar-width:thin;
 }
-.paged-scroll { flex:1; min-width:0; position:relative; scrollbar-width:none; }
+/* Only the overlaid rail handles the main page viewport, even on older
+   WebView2 builds without standardized scrollbar-width support. */
+.attachment-preview .paged-scroll { flex:1; min-width:0; position:relative; scrollbar-width:none!important; }
+.attachment-preview .paged-scroll::-webkit-scrollbar { display:none; width:0; height:0; }
+.pg-tiny .paged-more { font-size:.86em; padding-inline:.1em; white-space:nowrap; }
 .paged-bookmark { display:flex; align-items:baseline; }
 .paged-bookmark button { display:block; flex-grow:1; text-align:left; white-space:normal; overflow-wrap:anywhere; }
 .paged-bookmark button.paged-branch { flex:none; }

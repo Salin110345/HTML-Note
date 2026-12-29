@@ -105,7 +105,7 @@ window.SelectionRangeController = class {
     if(r.page!==c.page.id||(!this.moving&&(r.ids.length!==c.selection.size||r.ids.some(id=>!c.selection.has(id)))))return this.clear();
     const {width,height}=r.rect;
     this.outline.hidden=!!c.timeline.interactive||!c.marquee.hidden;
-    const caption=r.label+' · '+r.ids.length+' 个组件   Tab 切层';
+    const caption=(c.navigation?.selectionText()||r.label+' · '+r.ids.length+' 个组件')+'   Tab 切层';
     if(this.caption.textContent!==caption)this.caption.textContent=caption;
     this.outline.classList.toggle('caption-below',c.screen(r.rect).y<26);
     c.place(this.outline,{...c.screen(r.rect),width:width*c.viewport.zoom,height:height*c.viewport.zoom});

@@ -11,6 +11,8 @@ let saving = false;
 let draftName = '';
 let saveDialogOpen = false;
 let renameInput = null;
+let closingTab = false;
+let saveStatus;
 
 const canvas = new window.NoteCanvas({
   canvas: $('canvas'), world: $('world'), layerList: $('layer-list'), pageName: $('page-name'),
@@ -28,7 +30,9 @@ const attachments = new window.NoteAttachments(canvas, callHost, {
   path: () => documentData?.path,
   draftName: () => draftName,
   setDraftName: (name) => { draftName = name; displayDocumentName(); },
-  status: displayStatus
+  status: displayStatus,
+  savedAttachment: () => saveStatus?.attachmentSaved(),
+  changed: () => saveStatus?.refreshSoon()
 });
 canvas.attachments = attachments;
 canvas.assets = new window.NoteAssetSession(canvas, attachments, callHost);
@@ -43,6 +47,22 @@ window.library = new NoteLibrary(callHost);
 window.NoteRulers?.install(canvas);
 window.NoteVersions?.install(canvas);
 window.NoteShortcuts?.install(canvas);
+window.NoteRotation?.install(canvas);
+window.NoteLayerLook?.install(canvas);
+window.NoteLayoutGrid?.install(canvas);
+canvas.navigation = new window.NoteCanvasNavigation(canvas);
+const localCollaboration = new window.NoteLocalCollaboration(canvas, {
+  call:callHost, path:()=>documentData?.path, status:displayStatus,
+  busy:()=>canvas.navigation?.active || saving || saveDialogOpen || renameInput || closingTab,
+  button:$('local-collaboration')
+});
+localCollaboration.bind(!!native);
+saveStatus = new window.NoteSaveStatus(canvas, attachments, {
+  call: callHost, native: !!native, data: () => documentData, draftName: () => draftName,
+  changed: hasChanges, save: saveDocument, revision: () => revision,
+  busy: () => saving || saveDialogOpen || !!renameInput || closingTab,
+  error: error => displayStatus(error.message, true)
+});
 
 function callHost(method, args = {}, additionalObjects) {
   if (!native) return Promise.reject(new Error('请在 Windows 画布笔记应用中打开。'));
@@ -69,19 +89,23 @@ function emptyNote() {
   };
 }
 
-function openDocument(data,prior=null) {
+function openDocument(data,prior=null,carry=null) {
+  canvas.navigation?.close(true);
+  localCollaboration.stop();
   window.library.activate(!!data.home);
   if(data.home){document.title='首页 — 画布笔记';return;}
   NoteColorEditor.finishAll(false);
   canvas.closeTextEditor();
   documentData = { ...data };
-  draftName = '';
+  saveStatus.reset();
+  draftName = data.recoveryName || '';
   attachments.reset();
+  if (carry?.length) attachments.restoreFirstSaveDrafts(data.note, carry);
   canvas.setNote(data.note ?? emptyNote());
   canvas.assets.reset();
   canvas.references.reset();
   documentData.note = canvas.note;
-  revision = 0;
+  revision = data.recoveryName ? 1 : 0;
   savedRevision = 0;
   if(canvas.versions) {
     if(prior){canvas.versions.transferFirstSave(prior);canvas.versions.ready=canvas.versions.persist()}
@@ -96,12 +120,14 @@ function openDocument(data,prior=null) {
 function displayDocumentName() {
   const path = documentData?.path;
   const name = path?.split(/[\\/]/).pop() || draftName || '未命名笔记';
-  $('document-name').textContent = name;
+  $('document-name').textContent = name.replace(/\.html$/i,'');
+  window.NoteWorkspaceBar?.refresh();
   $('document-name').title = path ?? name;
   document.title = `${name} — 画布笔记`;
 }
 
 function displayStatus(text, error = false) {
+  if (saveStatus) return saveStatus.show(text, error);
   const status = $('document-state');
   status.textContent = text;
   status.title = text;
@@ -109,7 +135,8 @@ function displayStatus(text, error = false) {
 }
 
 function hasChanges() {
-  return revision !== savedRevision || Boolean(canvas.edit?.announced || canvas.comments?.dirty);
+  return revision !== savedRevision || Boolean(canvas.edit?.announced || canvas.comments?.dirty ||
+    (canvas.edit && !canvas.edit.rich && canvas.edit.editor.value !== (canvas.edit.object.text || '')));
 }
 
 function displaySavedState() {
@@ -118,6 +145,7 @@ function displaySavedState() {
 
 function applyRenamedPath(result) {
   const { rename, path } = result;
+  if (path && path!==documentData?.path) localCollaboration.stop();
   if (rename) {
     const oldPrefix = rename.oldPrefix.toLowerCase();
     const oldCompanion = `${rename.oldCompanion}\\`;
@@ -157,7 +185,7 @@ function startRenameNote() {
   field.type = 'text';
   field.setAttribute('aria-label', '新笔记名称');
   field.spellcheck = false;
-  const originalName = documentData.path ? title.textContent.replace(/\.html$/i, '') : draftName || title.textContent;
+  const originalName = documentData.path ? documentData.path.split(/[\\/]/).pop().replace(/\.html$/i, '') : draftName || title.textContent;
   field.value = originalName;
   renameInput = field;
   title.hidden = true;
@@ -225,6 +253,8 @@ function commitInlineEditors() {
 }
 
 native?.addEventListener('message', ({ data }) => {
+  if (data?.event === 'workspaceChanged') { window.NoteWorkspaceBar?.update(data.data); return; }
+  if (data?.event === 'local-layer-changed') { localCollaboration.signal(data.token); return; }
   if (data?.event === 'libraryRemoveInHome') { window.library.startInHome(data.paths); return; }
   if (data?.event === 'libraryChanged') { window.library.external(data); return; }
   if (data?.event === 'libraryFocus') { if(window.library.home)window.library.refresh();return; }
@@ -233,6 +263,7 @@ native?.addEventListener('message', ({ data }) => {
   }
   if (data?.event === 'document') {
     openDocument(data.data);
+    saveStatus.offerRecovery();
     return;
   }
   if (data?.event === 'prepare-close') {
@@ -270,10 +301,11 @@ native?.addEventListener('message', ({ data }) => {
 });
 
 async function prepareTabClose() {
-  await canvas.versions?.settle();
-  canvas.versions?.cancel();
+  closingTab = true;
   let approved = false;
   try {
+    await canvas.versions?.settle();
+    canvas.versions?.cancel();
     if (!saving && !saveDialogOpen) {
       commitInlineEditors();
       await canvas.waitForImagePastes();
@@ -285,9 +317,11 @@ async function prepareTabClose() {
   catch (error) { displayStatus(error.message, true); }
   try { await callHost('finishClose', { approved }); }
   catch (error) { displayStatus(error.message, true); }
+  finally { if (!approved) closingTab=false; else localCollaboration.stop(); }
 }
 
 async function saveDocument() {
+  canvas.navigation?.close(true);
   if (canvas.versions?.restoring) await canvas.versions.settle();
   if (!documentData || saving || canvas.versions?.preview) return;
   commitInlineEditors();
@@ -305,7 +339,10 @@ async function saveDocument() {
     const historyData=canvas.versions?.serialize();
     const result = await callHost('save', { note: canvas.pointer?.original ?? canvas.note });
     if (result?.path) {
-      if (result.path !== documentData.path) NoteDrawMemory.rebase(canvas, result.path);
+      if (result.path !== documentData.path) {
+        localCollaboration.stop();
+        NoteDrawMemory.rebase(canvas, result.path);
+      }
       documentData.path = result.path;
       documentData.revision = result.revision;
       documentData.projectRoot = result.projectRoot ?? documentData.projectRoot;
@@ -319,6 +356,7 @@ async function saveDocument() {
   } finally {
     saving = false;
     $('save-file').disabled = false;
+    saveStatus.refreshSoon();
     if (native) callHost('dirty', { value: hasChanges() }).catch(() => {});
   }
 }
@@ -345,6 +383,7 @@ function timelineExportWarning(skipped) {
 }
 
 async function showSaveAs(preselectedPage, layerIds, historical=null) {
+  canvas.navigation?.close(true);
   if (!documentData || saving || saveDialogOpen) return;
   if(!historical)commitInlineEditors();
   const { element, button, dialog, labeled } = window.NoteFilesUi;
@@ -433,7 +472,8 @@ async function showSaveAs(preselectedPage, layerIds, historical=null) {
         displayStatus('已另存历史版本 · '+result.exportedPath.split(/[\\/]/).pop());
         window.dispatchEvent(new Event('note-files-changed'));ui.box.close();return;
       }
-      if (!page.value && !await attachments.resolveDrafts()) {
+      const carry = !page.value && !documentData.path ? attachments.firstSaveDrafts() : null;
+      if (!page.value && !carry && !await attachments.resolveDrafts()) {
         ui.status.textContent = '';
         return;
       }
@@ -451,7 +491,7 @@ async function showSaveAs(preselectedPage, layerIds, historical=null) {
         NoteDrawMemory.rebase(canvas, result.path);
         const h=canvas.versions;
         const prior=!documentData.path&&h?{graph:h.graph,current:h.current,serial:h.serial,old:canvas.note}:null;
-        openDocument(result,prior);
+        openDocument(result,prior,carry);
         await canvas.versions?.ready;
       }
       ui.box.close();
@@ -528,6 +568,8 @@ async function recycleLayer({ pageId, layerId }) {
 }
 
 $('save-file').addEventListener('click', saveDocument);
+$('save-file').textContent = '保存画布';
+$('save-file').title = '保存画布 (Ctrl+S) · 附件请在框内分别保存';
 const renameTitle = $('document-name');
 renameTitle.tabIndex = 0;
 renameTitle.setAttribute('role', 'button');
@@ -559,16 +601,17 @@ $('canvas').addEventListener('note-text-draft', () => {
   if (native) callHost('dirty', { value: hasChanges() }).catch(() => {});
 });
 window.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented || event.target.closest?.('.markdown-inline-editor, .cm-content, dialog:not(#object-properties-dialog)')) return;
+  if (event.defaultPrevented || event.isComposing || event.target.closest?.('.markdown-inline-editor, .source-tools, .source-search, .cm-content, dialog:not(#object-properties-dialog)')) return;
   if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
     event.preventDefault();
     saveDocument();
   }
 });
 
+window.NoteWorkspaceBar?.install(canvas,callHost,!!native);
 if (native) {
   displayStatus('正在打开…');
-  callHost('ready').catch((error) => displayStatus(error.message, true));
+  callHost('ready').then(()=>window.NoteWorkspaceBar?.connect()).catch((error) => displayStatus(error.message, true));
 } else {
   openDocument({ path: null, note: emptyNote() });
 }

@@ -1,0 +1,11 @@
+#document-state { cursor:pointer; border-radius:4px; padding-inline:3px; }
+#document-state:is(:focus-visible,:hover) { background:var(--hover-background); color:var(--hover-text); }
+#document-state[data-pending="true"]:not([data-error="true"]) { color:var(--body-text); font-weight:600; }
+.document-heading:has(#document-state[data-pending="true"]) #document-name { flex:0 1 auto; min-width:2em; }
+#document-state[data-pending="true"] { flex:0 0 auto; max-width:calc(100% - 2.75em); }
+#document-state:focus-visible { outline:2px solid var(--focus-color); }
+#canvas-recovery-dialog, #save-status-dialog { width:min(650px,94vw); }
+.save-entry { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 0; border-bottom:1px solid var(--border-color); }
+.save-entry > div { flex:1 1 195px; min-width:0; overflow-wrap:anywhere; }
+.save-entry small { display:block; margin-top:4px; color:var(--muted-text); }
+.markdown-draft-files { overflow-wrap:anywhere; }

@@ -15,13 +15,25 @@
 
   try { preferred = storedHeight(localStorage.getItem(storageKey)); } catch { /* The current window can still be resized. */ }
 
+  function minimumHeight() {
+    const cssMin = parseFloat(getComputedStyle(topbar).minHeight);
+    if (Number.isFinite(cssMin)) return Math.ceil(cssMin);
+    const style = getComputedStyle(content);
+    return handle.offsetHeight + document.getElementById('workspace-home').offsetHeight +
+      (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+  }
+
   function arrange(requested = preferred) {
-    const handleHeight = handle.offsetHeight;
-    const minimum = handleHeight + 16;
+    // Use the same minimum as CSS, including the top inset and grip.
+    const minimum = minimumHeight();
     const maximum = Math.max(minimum, Math.floor(window.innerHeight - topbar.getBoundingClientRect().top));
-    const natural = Math.ceil(content.getBoundingClientRect().height) + handleHeight;
-    const height = Math.round(Math.max(minimum, Math.min(maximum, requested ?? natural)));
-    topbar.style.setProperty('--topbar-height', `${height}px`);
+    // Let the flex parent accommodate the actual rows and any horizontal
+    // scrollbar in one layout pass. Writing a measured child height back
+    // to the bar in its resize observer can feed changes back into wrapping.
+    topbar.style.maxHeight=maximum+'px';
+    if(requested===undefined)topbar.style.removeProperty('--topbar-height');
+    else topbar.style.setProperty('--topbar-height',Math.round(Math.max(minimum,Math.min(maximum,requested)))+'px');
+    const height=Math.round(topbar.getBoundingClientRect().height);
     handle.setAttribute('aria-valuemin', minimum);
     handle.setAttribute('aria-valuemax', maximum);
     handle.setAttribute('aria-valuenow', height);
@@ -69,7 +81,15 @@
     persist(arrange(target));
   });
 
-  new ResizeObserver(() => arrange(drag?.requested)).observe(content);
+  new ResizeObserver(() => {
+    handle.setAttribute('aria-valuemin', minimumHeight());
+    handle.setAttribute('aria-valuenow', Math.round(topbar.getBoundingClientRect().height));
+  }).observe(topbar);
+  handle.addEventListener('dblclick',()=>{
+    preferred=undefined;
+    try{localStorage.removeItem(storageKey)}catch{}
+    arrange();
+  });
   window.addEventListener('resize', () => arrange(drag?.requested));
   window.addEventListener('storage', (event) => {
     if (event.key !== storageKey) return;

@@ -26,6 +26,18 @@ window.NoteComments = (() => {
     const width=Math.min(r.x+r.width,c.x+c.width)-x,height=Math.min(r.y+r.height,c.y+c.height)-y;
     return width>0 && height>0 ? rect(x,y,width,height) : null;
   };
+  // The border is drawn inside its box. Reserve the stroke plus a small gap
+  // around the glyphs. Close lines share a border instead of crossing twice.
+  function textFrame(rows,i,stroke,z) {
+    const r=rows[i],gap=range(r.height*.13,1.5/z,4/z);
+    const dx=stroke+gap,dy=stroke+gap*.75;
+    const space=(other,distance)=>other && distance>=0 &&
+      other.x<r.x+r.width && r.x<other.x+other.width ? Math.min(dy,(distance+stroke)/2) : dy;
+    const prev=rows[i-1],next=rows[i+1];
+    const above=space(prev,prev && r.y-prev.y-prev.height);
+    const below=space(next,next && next.y-r.y-r.height);
+    return rect(r.x-dx,r.y-above,r.width+2*dx,r.height+above+below);
+  }
   const contains=(r,p)=>r.x<=p.x && r.y<=p.y && r.x+r.width>=p.x && r.y+r.height>=p.y;
   const norm=(r,c)=>rect((r.x-c.x)/c.width,(r.y-c.y)/c.height,r.width/c.width,r.height/c.height);
   const denorm=(r,c)=>rect(c.x+r.x*c.width,c.y+r.y*c.height,r.width*c.width,r.height*c.height);
@@ -45,9 +57,9 @@ window.NoteComments = (() => {
     return result;
   };
   function nearestEdge(from,to) {
-    const c=center(from), d=center(to);
+    const c=center(from), d=geometry.localPoint(from,center(to));
     const k=Math.max(1,Math.abs(c.x-d.x)*2/from.width, Math.abs(c.y-d.y)*2/from.height);
-    return vec(c.x+(d.x-c.x)/k, c.y+(d.y-c.y)/k);
+    return geometry.worldPoint(from,vec(c.x+(d.x-c.x)/k, c.y+(d.y-c.y)/k));
   }
   function textMap(root) {
     const it=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
@@ -133,7 +145,6 @@ window.NoteComments = (() => {
       this.projection=new CommentText(this,{pin,match,mergeRows,box,clip,bounds});
       this.badges=new Map();
       this.displayMode=localStorage.getItem(pageKey)||'full';
-      this.returnMode='normal';
       this.hiddenBubbles=new Set();
       this.shapes=new NoteCommentShapes(this);
       this.install();
@@ -158,7 +169,6 @@ window.NoteComments = (() => {
       });
       hook('setMode',(original,mode,...args)=>{
         if(this.draft)this.finish();
-        if (mode==='comment' && c.mode!=='comment') this.returnMode=c.mode;
         if (mode!=='comment') {
           this.pending=null;
           if(this.drag)this.up(null,true);
@@ -314,8 +324,7 @@ window.NoteComments = (() => {
           e.stopImmediatePropagation();
           if(type==='dblclick' && e.target.closest('.cm-bubble')) {
             const id=e.target.closest('[data-cmid]').dataset.cmid;
-            if(this.canvas.mode==='delete')this.remove(id,true);
-            else this.edit(id);
+            this.edit(id);
           }
         }
       },true);
@@ -358,6 +367,34 @@ window.NoteComments = (() => {
       if(!this.frame)this.frame=requestAnimationFrame(()=>{this.frame=0;this.render();});
     }
 
+    // DOM ranges expose axis-aligned bounding boxes. A 45° range cannot
+    // be inverted from its bounding box. Measure its original glyphs in
+    // one synchronous pass and restore the transform before painting.
+    sourceFrame(o, anchor){
+      if(!o?.rotation || geometry.isLine(o))return null;
+      const el=this.canvas.items.get(o.id);
+      if(!el)return null;
+      if(anchor?.kind!=='object' && el.querySelector(':scope > .frame-content.inline-expanded'))return null;
+      // Text objects can grow taller than their minimum stored height.
+      if(o.type==='text')return {...this.screenRect(el),rotation:o.rotation};
+      return o;
+    }
+    localLayout(o,fn,frame=this.sourceFrame(o)){
+      const el=frame && this.canvas.items.get(o.id);
+      const rotate=el?.style.rotate;
+      if(!rotate || rotate==='0deg')return fn();
+      el.style.rotate='0deg';
+      try{return fn()}finally{el.style.rotate=rotate}
+    }
+    project(frame,r){
+      if(!frame)return r;
+      const p=geometry.worldPoint(frame,center(r));
+      return {...r,x:p.x-r.width/2,y:p.y-r.height/2,rotation:frame.rotation};
+    }
+    placeMark(el,r){
+      this.canvas.place(el,r);
+      el.style.rotate=r.rotation?r.rotation+'deg':'';
+    }
     screenRect(el){
       const r=el.getBoundingClientRect(), point=this.canvas.point(r.x,r.y), z=this.canvas.viewport.zoom;
       return rect(point.x,point.y,r.width/z,r.height/z);
@@ -440,12 +477,12 @@ window.NoteComments = (() => {
     }
     cancelMode(){
       const c=this.canvas;
-      if(c.mode==='comment')c.setMode(this.returnMode||'normal');
+      if(c.mode==='comment')c.setMode('normal');
       this.pending=null;
     }
     key(e){
       const c=this.canvas;
-      if(!c.page || c.modeHint?.picking || e.isComposing || document.querySelector('dialog[open]'))return;
+      if(!c.page || e.isComposing || document.querySelector('dialog[open]'))return;
       if(e.ctrlKey && e.altKey && e.key.toLowerCase()==='m'){
         const text=this.selectedText();
         if(text){e.preventDefault();e.stopImmediatePropagation();this.fromText(text);}
@@ -542,8 +579,16 @@ window.NoteComments = (() => {
         v.dx=d.model.dx+dx/k;v.dy=d.model.dy+dy/k;
       }
       if(d.mode.startsWith('mark')||d.mode==='all'){
-        const r=d.mode==='mark-size'?{...d.mark,width:Math.max(2,d.mark.width+dx),height:Math.max(2,d.mark.height+dy)}:shift(d.mark,dx,dy);
-        v.anchor=this.region(r,d.entry.object,d.entry.layer);
+        let r=shift(d.mark,dx,dy);
+        if(d.mode==='mark-size'){
+          const delta=geometry.rotatePoint({x:dx,y:dy},vec(0,0),-(d.mark.rotation||0));
+          const width=Math.max(2,d.mark.width+delta.x),height=Math.max(2,d.mark.height+delta.y);
+          const p=geometry.worldPoint(d.mark,vec(d.mark.x+width/2,d.mark.y+height/2));
+          r={...d.mark,width,height,x:p.x-width/2,y:p.y-height/2};
+        }
+        const frame=this.sourceFrame(d.entry.object,d.entry.comment.anchor);
+        const local=frame?geometry.rotatedRect(r,frame):r;
+        v.anchor=this.region(local,d.entry.object,d.entry.layer);
         v.dx=d.model.dx+(d.mode==='all'?0:(d.mark.x-r.x)/k);
         v.dy=d.model.dy+(d.mode==='all'?0:(d.mark.y-r.y)/k);
       }
@@ -562,22 +607,26 @@ window.NoteComments = (() => {
           e.shiftKey!==d.last.shiftKey||e.ctrlKey!==d.last.ctrlKey))this.projection.update(d,e);
         d.marker.remove();
         if(this.projection.end(d,cancelled)||!d.rect||cancelled)return;
-        const r=box(d.rect);
+        const r=d.rect;
         // An enclosing hollow region must not steal an inner target.
         const pending=this.pending&&c.getObject(this.pending);
         const excluded=pending?this.links.excludedLayers([pending]):new Set();
         const hits=c.visibleObjects.filter(o=>{
           if(pending && (o===pending || excluded.has(c.ownerLayer(o))))return false;
-          const b=this.objectRect(o);
-          return b && ((contains(b,r)&&contains(b,{x:r.x+r.width,y:r.y+r.height})) || contains(r,center(b)));
+          const frame=this.sourceFrame(o),b=frame&&o.type==='text'?this.localLayout(o,()=>this.objectRect(o),frame):this.objectRect(o);
+          const local=frame||r.rotation?geometry.rotatedRect(r,frame):r;
+          const inside=b&&local.x>=b.x-.001&&local.y>=b.y-.001&&local.x+local.width<=b.x+b.width+.001&&local.y+local.height<=b.y+b.height+.001;
+          return b && (inside || contains(r,geometry.localPoint(r,center(b))));
         });
         const hitsSolid=hits.filter(o=>!o.noFill);
         const options=hitsSolid.length?hitsSolid:hits;
         const object=options.length===1?options[0]:null;
         const layer=object?c.ownerLayer(object):c.layer;
         if(!layer || !c.requireEditableLayer(layer))return;
-        const anchor=this.region(r,object,layer);
-        this.create(object,layer,anchor,r);
+        const frame=this.sourceFrame(object);
+        const local=frame?geometry.rotatedRect(r,frame):r;
+        const anchor=this.region(local,object,layer);
+        this.create(object,layer,anchor,local);
       }else if(d.moved){
         if(cancelled)Object.assign(d.entry.comment,d.model);
         else {d.entry.comment.updated=now();c.record(d.previous);}
@@ -594,6 +643,9 @@ window.NoteComments = (() => {
       return el ? this.screenRect(el) : box(o);
     }
     region(r,object,layer,force=false){
+      return this.localLayout(object,()=>this.regionLocal(r,object,layer,force));
+    }
+    regionLocal(r,object,layer,force){
       const c=this.canvas, host=c.containers.parent(layer)?.container??vec(0,0);
       if(!object)return {kind:'canvas',rect:shift(r,-host.x,-host.y)};
       const area=this.objectRect(object);
@@ -645,12 +697,13 @@ window.NoteComments = (() => {
       const a={id:newId(),text:'',origin:'user',created:now(),updated:now(),checked:false,resolved:false,replies:[],
         anchor,invalid:false,lastBounds:box(fallback)};
       const e={comment:a,object,layer,page:c.page};
-      const projected=this.measure(e)?.rows;
-      const mark=projected?.length?bounds(projected):fallback;
+      const data=this.measure(e);
+      const mark=data?.rows?.length?this.project(data.frame,bounds(data.rows)):fallback;
+      a.lastBounds=box(mark);
       const k=object?.displayScale||1,z=c.viewport.zoom, size=z*k;
       const width=214/z,height=79/z,gap=44/z,mid=center(mark),P=this.root.getBoundingClientRect();
       const w=rect(0,0,width,height);
-      const file=object?.attachment&&this.objectRect(object);
+      const file=object?.attachment&&geometry.rotatedRect(object);
       const candidates=[
         ...(file?[shift(w,file.x+file.width+gap,mid.y-height/2),shift(w,file.x-width-gap,mid.y-height/2)]:[]),
         shift(w,mark.x+mark.width+gap,mid.y-height/2),
@@ -658,7 +711,8 @@ window.NoteComments = (() => {
         shift(w,mark.x-width-gap,mid.y-height/2),
         shift(w,mid.x-width/2,mark.y-height-gap)
       ];
-      const occupied=[...c.visibleObjects.map(o=>this.objectRect(o)),...[...this.records.values()].map(r=>r.area)];
+      const occupied=[...c.visibleObjects.map(o=>geometry.shapes[o.type]&&o.rotation?geometry.rotatedRect(o):this.objectRect(o)),
+        ...[...this.records.values()].map(r=>geometry.rotatedRect(r.area))];
       const view=this.toWorld(P);
       if(file){
         const sideOptions=candidates.slice(0,2);
@@ -694,7 +748,7 @@ window.NoteComments = (() => {
 
     htmlSelection(el,d) {
       const object=this.canvas.targetObject(el); if(!object)return;
-      const area=this.screenRect(el);
+      const area=this.localLayout(object,()=>this.screenRect(el));
       const k=area.width/el.clientWidth;
       return {object,anchor:{kind:'text',web:true,url:d.url,quote:d.quote,offset:d.offset},fallback:shift(scale(bounds(d.rects),k),area.x,area.y)};
     }
@@ -733,6 +787,12 @@ window.NoteComments = (() => {
         top:r?r.y-el.clientHeight/2:undefined,left:r?Math.max(0,r.x-el.clientWidth/2):undefined},'*');
     }
     measure(e){
+      const frame=this.sourceFrame(e.object,e.comment.anchor);
+      const data=this.localLayout(e.object,()=>this.measureLocal(e),frame);
+      if(data && frame)data.frame=frame;
+      return data;
+    }
+    measureLocal(e){
       const {comment:v,object:o,layer}=e,a=v.anchor,c=this.canvas;
       if(!a)return;
       if(!o){
@@ -859,12 +919,28 @@ window.NoteComments = (() => {
             }
             continue;
           }
-          const rows=data?.rows?.length?data.rows:[v.lastBounds],visible=rows.map(r=>clip(r,data?.clipBox)).filter(Boolean);
+          const local=data?.rows?.length?data.rows:[v.lastBounds];
+          // Clip rows and page edges in the same coordinate space as the scroll
+          // area. Only the resulting visible spans rotate onto the canvas.
+          const rows=local.map(r=>this.project(data?.frame,r));
+          const z=c.viewport.zoom,k=o?.displayScale||1;
+          const stroke=Math.max(.5/z,shape?.strokeWidth||(v.strokeWidth??1.6)*k);
+          const visible=[];
+          for(const [i,row] of local.entries()){
+            // Test actual glyph visibility first. Padding alone must never
+            // bring a scrolled-out row back into the attachment viewport.
+            let r=clip(row,data?.clipBox);
+            if(!r)continue;
+            if(v.anchor.kind==='text')r=clip(textFrame(local,i,stroke,z),data?.clipBox);
+            visible.push(this.project(data?.frame,r));
+          }
           if(!visible.length&&!editing)continue;
           keep.add(id);
-          const mark=bounds(rows),k=o?.displayScale||1;
+          const mark=this.project(data?.frame,bounds(local));
+          if(!o && local[0]?.rotation)mark.rotation=local[0].rotation;
           if(shape?.commentId && this.shapes.place(shape,v,mark,k))repaint=true;
           const area=shape?box(shape):rect(mark.x+v.dx*k,mark.y+v.dy*k,v.width*k,v.height*k);
+          if(shape?.rotation)area.rotation=shape.rotation;
           let record=this.records.get(id);
           if(!record){
             const group=node('div','cm-set'), line=svgNode('svg',{class:'cm-link',width:1,height:1});
@@ -875,7 +951,6 @@ window.NoteComments = (() => {
           }
           const {group,path,bubble,marks}=record;
           Object.assign(record,{mark,k,area,rows});
-          const z=c.viewport.zoom;
           const compact=!editing && focus!==id && (this.displayMode==='compact')!==this.expanded.has(id);
           const selected=c.selection.has(id) && !editing && !c.layerIsLocked(layer,e.page);
           if(!compact&&!editing)hidden.delete(id);
@@ -886,12 +961,12 @@ window.NoteComments = (() => {
           group.classList.toggle('cm-invalid',!!v.invalid);
           const ink=color(v.stroke,'#ad571f'), fill=color(v.fill,'#fffaf0'), text=color(v.textColor,'#442e1c');
           group.style.setProperty('--cm-ink',ink);group.style.setProperty('--cm-fill',fill);
-          group.style.setProperty('--cm-edge',Math.max(.5/z,shape?.strokeWidth||v.strokeWidth*k)+'px');
+          group.style.setProperty('--cm-edge',stroke+'px');
           group.style.setProperty('--cm-zoom',1/z);
           marks.replaceChildren();
           for(const r of visible){
             const m=node('div','cm-mark');
-            c.place(m,r);
+            this.placeMark(m,r);
             if(v.anchor.kind!=='text' && !c.layerIsLocked(layer,e.page)){
               for(const side of ['n','w','e','s']){
                 const edge=node('i','cm-border cm-'+side);edge.dataset.drag='mark';m.append(edge);
@@ -904,14 +979,15 @@ window.NoteComments = (() => {
             }
             marks.append(m);
           }
-          const target=compact?rect(mark.x+mark.width+3/z,mark.y,23/z,23/z):area;
+          const edge=compact&&geometry.rotatedRect(mark);
+          const target=compact?rect(edge.x+edge.width+3/z,edge.y,23/z,23/z):area;
           const start=visible[0]??mark;
           const p=nearestEdge(start,target),q=nearestEdge(target,start);
           path.setAttribute('d','M'+p.x+' '+p.y+' L'+q.x+' '+q.y);
           // The overlay owns only markers, draft input and collapsed glyphs.
           if(!editing && !compact){bubble.remove();continue;}
           if(!bubble.isConnected)group.append(bubble);
-          c.place(bubble,target);
+          this.placeMark(bubble,target);
           bubble.dataset.drag=compact?'expand':'bubble';
           bubble.style.fontSize=(compact?14/z:v.fontSize*k)+'px';
           bubble.style.color=text;
@@ -955,8 +1031,9 @@ window.NoteComments = (() => {
         badge.current=comments[0].id;
         badge.textContent='⚠ '+comments.length+' 条待定位';
         badge.title='在批注管理中检查摘录并重新定位';
-        badge.style.left=object.x+object.width+'px';
-        badge.style.top=object.y+object.height+'px';
+        const corner=geometry.worldPoint(object,{x:object.x+object.width,y:object.y+object.height});
+        badge.style.left=corner.x+'px';
+        badge.style.top=corner.y+'px';
         badge.style.transform='scale('+(1/c.viewport.zoom)+') translate(-100%,3px)';
       }
     }
@@ -1072,17 +1149,15 @@ window.NoteComments = (() => {
       });
       editor.focus();
     }
-    remove(id,animation=false){
+    remove(id){
       const e=this.find(id);
       if(!this.editable(e))return;
       if(this.draft?.comment.id===id)this.finish(true);
-      this.removeEntries([e],animation);
+      this.removeEntries([e]);
     }
-    removeEntries(entries,animation=false){
+    removeEntries(entries){
       const c=this.canvas, ids=new Set(entries.map(e=>e.comment.id));
       if(!entries.length||!entries.every(e=>this.editable(e))||!c.canRemoveObjects(ids,true))return;
-      const bubble=animation&&this.records.get(entries[0].comment.id)?.bubble;
-      if(bubble?.isConnected)c.playConfetti(bubble.getBoundingClientRect());
       c.editState(()=>c.removeObjects(ids,true));
     }
     rebind(id){
@@ -1192,7 +1267,8 @@ window.NoteComments = (() => {
       } while(performance.now()-start<2000);
       if(this.inspection!==state)return false;
       const rec=this.records.get(id);
-      const b=rec?bounds([rec.area,rec.mark]):object?this.objectRect(object):v.lastBounds;
+      const b=rec?bounds([geometry.rotatedRect(rec.area),geometry.rotatedRect(rec.mark)]):
+        object?(object.rotation&&!geometry.isLine(object)?geometry.rotatedRect(object):this.objectRect(object)):v.lastBounds;
       if(!b)return false;
       const w=this.root.clientWidth,h=this.root.clientHeight;
       const z=c.clampZoom(Math.min((w-94)/Math.max(1,b.width),(h-94)/Math.max(1,b.height),

@@ -44,14 +44,22 @@
   try {
     const pageId = canvas.page.id;
     check(getComputedStyle(document.getElementById('world')).transform === 'none', '100% 画布仍在缩放图层上渲染文字');
+    check(canvas.modeButtons.map(([mode]) => mode).join(',') === 'normal,draw,comment', '画布只应提供选择、绘画、批注');
     emitKey('v');
     check(canvas.mode === 'draw' && canvas.tool === 'rectangle', '绘画模式默认工具错误');
     check(canvas.toolRows[0].buttons.map(b=>b.textContent).join(',') === '矩形,圆角矩形,菱形,椭圆,三角形,无填充矩形', '第一行图形顺序错误');
+    check(canvas.toolRows.length === 2 && canvas.toolRows[1].buttons.map(b=>b.textContent).join(',') === '单箭头,双向箭头,直线,虚线,波浪线', '第二行线条顺序错误');
     const scroll = (deltaY) => viewport.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY }));
     for (let i = 0; i < 10; i += 1) scroll(1);
     check(canvas.tool === 'hollowRectangle' && canvas.toolRow === 0, '滚轮应停在本行末尾');
-    emitKey('s');emitKey('w');
-    check(canvas.tool === 'hollowRectangle','切换工具行应保留无填充矩形');
+    emitKey('r');
+    check(canvas.tool === 'arrow' && canvas.toolRow === 1, 'R 应进入线条行，初始选中单箭头');
+    for (const tool of ['doubleArrow','straight','dashed','wave','wave']) {
+      scroll(1);
+      check(canvas.tool === tool && canvas.mode === 'draw', '滚轮应沿线条行选工具并停在末尾，期望 ' + tool);
+    }
+    emitKey('r');
+    check(canvas.tool === 'hollowRectangle' && canvas.toolRow === 0,'R 回到图形行应保留无填充矩形');
     drag(viewport, {x:280,y:246}, {x:80,y:100}, () => {
       check(previewPath()?.style.fill === 'none', '无填充矩形预览不应有填充');
     });
@@ -82,11 +90,14 @@
     check(first.type === 'roundedRectangle' && second.type === 'rectangle', '画布拖拽没有分别生成两个图形');
     canvas.editState(() => { first.text = '读到一个想法'; second.text = '画出它的关系'; });
 
-    emitKey('s');
-    check(canvas.tool === 'arrow', 'S 应进入下一工具行');
-    emitKey('w');
-    check(canvas.tool === 'rectangle', 'W 应回到上一工具行所选工具');
-    emitKey('s');
+    emitKey('r');
+    check(canvas.tool === 'wave', 'R 应恢复线条行上次所选的波浪线');
+    for (let i = 0; i < 5; i += 1) scroll(-1);
+    check(canvas.tool === 'arrow', '线条行向上滚动应停在单箭头');
+    emitKey('r');
+    check(canvas.tool === 'rectangle', 'R 应回到图形行所选工具');
+    emitKey('r');
+    check(canvas.tool === 'arrow', 'R 应恢复更新后的线条工具');
     const anchorStart = NoteGeometry.anchors(first)[2];
     const anchorEnd = NoteGeometry.anchors(second)[6];
     canvas.showAnchors(anchorStart);
@@ -153,6 +164,8 @@
 
     const beforeTemp = JSON.stringify(canvas.note);
     emitKey('v');
+    check(canvas.mode==='draw' && canvas.tool==='rectangle', '上次使用箭头后 V 应恢复前面选过的矩形');
+    emitKey('r');
     emitKey('T', { shiftKey: true });
     check(canvas.mode==='draw' && canvas.tool==='arrow' && !viewport.classList.contains('marquee-ready'),
       '已移除的 Shift+T 不应触发临时框选');
@@ -161,9 +174,15 @@
       emitKey('Escape');
     },{shiftKey:true});
     release('t');release('Shift');
-    emitKey('e');
-    emitKey('T', { shiftKey:true });
-    check(canvas.mode==='delete' && JSON.stringify(canvas.note)===beforeTemp,'Shift+T 更改了删除模式或笔记');
+    canvas.selection.clear();
+    canvas.renderWorld();
+    for (const key of ['e','d']) {
+      emitKey(key);release(key);
+      check(canvas.mode==='draw' && JSON.stringify(canvas.note)===beforeTemp, '无选择时 '+key+' 更改了绘画模式或笔记');
+    }
+    emitKey('b');
+    emitKey('T', { shiftKey:true });release('T');
+    check(canvas.mode==='comment' && JSON.stringify(canvas.note)===beforeTemp,'Shift+T 更改了批注模式或笔记');
     emitKey('t');release('t');
     check(canvas.mode==='normal','T 应直接回到选择模式');
     mouse(item(arrow).querySelector('.connector-hit'), 'click');
@@ -197,11 +216,49 @@
     check(paletteDialog.querySelector('.recent-swatch[title*="d8ead9" i]'), '全局最近颜色记录失败');
     paletteDialog.querySelector('.nc-close').click();
 
+    emitKey('t');
     emitKey('e');
     mouse(item(first), 'dblclick');
-    check(!canvas.getObject(first.id) && Boolean(viewport.querySelector('.confetti-burst')), '删除模式未删除或缺少彩带烟花');
+    check(canvas.mode === 'normal' && canvas.getObject(first.id) && canvas.edit?.object.id === first.id,
+      '按 E 后双击图形仍应进入文字编辑');
+    emitKey('Shift', {shiftKey: true});release('Shift');
+    emitKey('d');release('d');emitKey('D', {shiftKey: true});release('D');
+    check(canvas.mode === 'normal' && canvas.edit?.object.id === first.id && !!canvas.getObject(first.id),
+      '文字编辑时 Shift 或 D 触发了画布操作');
+    canvas.closeTextEditor(true);
+    mouse(item(first), 'click');
+    const burstCount = () => viewport.querySelectorAll('.confetti-burst').length;
+    const oldBursts = burstCount();
+    emitKey('d');release('d');
+    check(!canvas.getObject(first.id) && !!canvas.getObject(second.id) && burstCount()>oldBursts, 'D 未删除选中组件或缺少彩带烟花');
+    emitKey('z', { ctrlKey: true });
+    check(!!canvas.getObject(first.id), 'Ctrl+Z 未撤销 D 删除');
+    mouse(item(first), 'click');
+    emitKey('Delete');
+    check(!canvas.getObject(first.id) && Boolean(viewport.querySelector('.confetti-burst')), 'Delete 未删除选中组件或缺少彩带烟花');
     emitKey('z', { ctrlKey: true });
     check(Boolean(canvas.getObject(first.id)), 'Ctrl+Z 未撤销删除');
+    canvas.chooseTool(0, 1);
+    canvas.chooseTool(1, 0);
+    const tapShift = () => { emitKey('Shift', {shiftKey:true}); release('Shift'); };
+    tapShift();
+    check(canvas.mode === 'normal', 'Shift 退出绘画');
+    tapShift();
+    check(canvas.mode === 'draw' && canvas.tool === 'roundedRectangle', 'Shift 应恢复图形组上次选中的圆角矩形');
+    emitKey('r');release('r');
+    check(canvas.tool === 'arrow', 'Shift 切到图形组后 R 仍应恢复箭头');
+    tapShift();
+    emitKey('v');release('v');
+    check(canvas.mode==='draw' && canvas.tool==='roundedRectangle', 'V 应恢复圆角矩形');
+    emitKey('t');release('t');
+    document.querySelector('[data-tool="doubleArrow"]').click();
+    check(canvas.mode==='draw' && canvas.tool==='doubleArrow', '点击双向箭头应直接使用该工具');
+    emitKey('t');release('t');
+    canvas.modeButtons.find(([mode])=>mode==='draw')[1].click();
+    check(canvas.mode==='draw' && canvas.tool==='roundedRectangle', '绘画按钮应恢复圆角矩形');
+    emitKey('r');release('r');
+    check(canvas.tool==='doubleArrow','R 应恢复双向箭头');
+    emitKey('t');release('t');
     emitKey('y', { ctrlKey: true });
     check(!canvas.getObject(first.id), 'Ctrl+Y 未重做删除');
     emitKey('z', { ctrlKey: true });
@@ -245,10 +302,16 @@
     addedLayer.hidden = true;
     check(!canvas.marqueeHits(bounds).length, '框选了隐藏图层');
     delete addedLayer.hidden;
-    emitKey('s');
-    check(canvas.layer !== addedLayer, '普通模式 S 未切换到下一图层');
-    emitKey('w');
-    check(canvas.layer === addedLayer, '普通模式 W 未切换到上一图层');
+    for (const [key,mode] of [['t','normal'],['v','draw'],['b','comment']]) {
+      emitKey(key);
+      const tool = canvas.tool;
+      emitKey('s');
+      check(canvas.mode === mode && canvas.layer !== addedLayer && canvas.tool === tool, mode+' 模式 S 应只切换到下一图层');
+      emitKey('w');
+      check(canvas.mode === mode && canvas.layer === addedLayer && canvas.tool === tool, mode+' 模式 W 应只切换到上一图层');
+    }
+    emitKey('t');
+    check(canvas.undoStack.length === historyBeforeLayerSwitch, '切换模式或图层不应增加内容历史');
     const row = document.querySelector(`[data-layer-id="${addedLayer.id}"] .layer-row`);
     mouse(row, 'dblclick');
     const rename = document.querySelector('input[aria-label="修改名称"]');

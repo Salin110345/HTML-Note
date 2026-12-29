@@ -215,6 +215,8 @@ namespace HtmlNotes
         private bool dirty;
         private string draftTitle;
         private bool editorReady;
+        internal bool IsDirty { get { return dirty; } }
+        internal string TabName { get { return DocumentPath == null ? draftTitle ?? "未命名" : Path.GetFileName(DocumentPath); } }
         private Action<bool> closeDecision;
         private IntPtr draftOwner;
         private bool assetsSettled;
@@ -234,9 +236,12 @@ namespace HtmlNotes
             UpdateTitle();
 
             webView = new WebView2 { Dock = DockStyle.Fill };
+            webView.KeyDown += delegate(object sender, KeyEventArgs key) { host.Workspace.WebShortcut(this, key); };
             Controls.Add(webView);
             Shown += InitializeWebView;
             Disposed += delegate {
+                EndLocalWatch();
+                if (recovery != null) recovery.Dispose();
                 if (!assetsSettled)
                 {
                     // An OS-initiated close can bypass the workspace's confirmation loop.
@@ -260,6 +265,7 @@ namespace HtmlNotes
             {
                 NoteFiles.SettleDraftAssets(draftOwner, DocumentPath);
                 NoteFiles.FinishAssetSession(DocumentPath);
+                ClearRecovery();
                 assetsSettled = true;
                 return true;
             }
@@ -300,6 +306,21 @@ namespace HtmlNotes
                 browser.NavigationStarting += delegate(object origin, CoreWebView2NavigationStartingEventArgs navigation)
                 {
                     navigation.Cancel = navigation.Uri != EditorUrl;
+                    if (!navigation.Cancel)
+                    {
+                        editorReady = false;
+                        host.Workspace.UseNativeBar(this);
+                    }
+                };
+                browser.ProcessFailed += delegate(object origin, CoreWebView2ProcessFailedEventArgs failure)
+                {
+                    if (IsDisposed || (failure.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited &&
+                        failure.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited)) return;
+                    editorReady = false;
+                    host.Workspace.UseNativeBar(this);
+                    var pending = closeDecision;
+                    closeDecision = null;
+                    if (pending != null) BeginInvoke(new Action(() => pending(false)));
                 };
                 browser.NewWindowRequested += delegate(object origin, CoreWebView2NewWindowRequestedEventArgs popup)
                 {
@@ -359,12 +380,17 @@ namespace HtmlNotes
                     response = await pending;
 
                 if (id != null && !IsDisposed)
+                {
                     Send(new { id = id, result = response });
+                    if ((string)method == "workspaceReady") host.Workspace.WorkspaceConnected(this);
+                }
             }
             catch (Exception error)
             {
-                if (id != null && !IsDisposed)
-                    Send(new { id = id, error = error.Message });
+                if (id == null || IsDisposed) return;
+                try { Send(new { id = id, error = error.Message }); }
+                catch (InvalidOperationException) { host.Workspace.UseNativeBar(this); }
+                catch (COMException) { host.Workspace.UseNativeBar(this); }
             }
         }
 
@@ -385,11 +411,32 @@ namespace HtmlNotes
                 method == "renameNote" || method == "recycleLayer" || method == "closeTab")) return null;
             switch (method)
             {
+                case "workspaceReady":
+                    if (!editorReady) throw new InvalidOperationException("编辑器尚未就绪。");
+                    return host.Workspace.WorkspaceReady(this);
+                case "workspaceAction":
+                    host.Workspace.WorkspaceAction(this, args);
+                    return null;
                 case "ready":
+                    EndLocalWatch();
                     editorReady = true;
                     PublishDocument();
                     if (pendingReveal != null) Reveal(pendingReveal);
                     return document;
+                case "canvasCheckpoint":
+                    return Checkpoint(args);
+                case "canvasRecoveryList":
+                    return host.RecoveryList(Object.Equals(NoteFiles.Get(args, "manual"), true));
+                case "canvasRecoveryChoose":
+                    host.ChooseRecovery(NoteFiles.Str(args, "key"), NoteFiles.Str(args, "action"));
+                    return null;
+                case "localWatchStart":
+                    return ChooseLocalWatch();
+                case "localWatchRead":
+                    return ReadLocalWatch(NoteFiles.Str(args, "token"));
+                case "localWatchStop":
+                    if (localWatch != null && localWatch.Token == NoteFiles.Str(args, "token")) EndLocalWatch();
+                    return null;
                 case "getAppearance":
                     return AppearanceSettings.Load();
                 case "setAppearance":
@@ -410,7 +457,10 @@ namespace HtmlNotes
                 case "listFiles":
                     return Task.Run(() => FileDirectory.List(NoteFiles.Str(args, "root"), NoteFiles.Str(args, "directory")));
                 case "closeTab":
-                    BeginInvoke(new Action(() => host.Workspace.RequestTabClose(this)));
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (host.Workspace.ActiveContent == this) host.Workspace.RequestTabClose(this);
+                    }));
                     return null;
                 case "approveNoteClose":
                     return closeDecision != null && MayDiscard();
@@ -421,8 +471,11 @@ namespace HtmlNotes
                     return null;
                 case "dirty":
                     object changed;
-                    dirty = args.TryGetValue("value", out changed) && (changed is bool) && (bool)changed;
-                    UpdateTitle();
+                    if (args.TryGetValue("value", out changed) && changed is bool && dirty != (bool)changed)
+                    {
+                        dirty = (bool)changed;
+                        UpdateTitle();
+                    }
                     return null;
                 case "renameNote":
                     return RenameNote(NoteFiles.Str(args, "name"));
@@ -445,6 +498,7 @@ namespace HtmlNotes
                         host.UpdateLibrary(null, DocumentPath, false);
                     }
                     dirty = false;
+                    ClearRecovery();
                     UpdateTitle();
                     NotifySourceChange(DocumentPath);
                     return document;
@@ -453,6 +507,7 @@ namespace HtmlNotes
                         NoteFiles.Str(document, "projectRoot"));
                     document = (Dictionary<string, object>)recycled["document"];
                     dirty = !(bool)recycled["saved"];
+                    if (!dirty) ClearRecovery();
                     if (!dirty && DocumentPath != null) host.UpdateLibrary(null, DocumentPath, false);
                     UpdateTitle();
                     return recycled;
@@ -540,6 +595,7 @@ namespace HtmlNotes
                 {
                     document = saved;
                     dirty = false;
+                    ClearRecovery();
                     UpdateTitle();
                     host.VisitNote(DocumentPath);
                     if (draftOwner != IntPtr.Zero) NoteFiles.ReleaseDraftImages(draftOwner);
@@ -580,11 +636,33 @@ namespace HtmlNotes
             webView.CoreWebView2.PostWebMessageAsJson(json.Serialize(payload));
         }
 
+        internal bool SendWorkspace(object data)
+        {
+            if (IsDisposed || Disposing || webView.IsDisposed) return false;
+            try
+            {
+                if (webView.CoreWebView2 == null) return false;
+                Send(new { @event = "workspaceChanged", data = data });
+                return true;
+            }
+            catch (InvalidOperationException) { return false; }
+            catch (COMException) { return false; }
+        }
+
+        internal Point WorkspacePosition(Dictionary<string, object> args)
+        {
+            double scale = webView.ZoomFactor * webView.DeviceDpi / 96.0;
+            int x = WorkspaceWindow.MenuCoordinate(NoteFiles.Get(args, "x"), scale, webView.ClientSize.Width);
+            int y = WorkspaceWindow.MenuCoordinate(NoteFiles.Get(args, "y"), scale, webView.ClientSize.Height);
+            return webView.PointToScreen(new Point(x, y));
+        }
+
         private void UpdateTitle()
         {
-            if (IsHome) { Text = "首页 · HTML 笔记"; return; }
-            string path = DocumentPath;
-            Text = (dirty ? "* " : "") + (path == null ? draftTitle ?? "未命名" : Path.GetFileName(path)) + " · HTML 笔记";
+            string caption = (IsHome ? "首页" : (dirty ? "* " : "") + TabName) + " · HTML 笔记";
+            // Save As can move a note without changing its displayed file name.
+            if (Text != caption) Text = caption;
+            else if (host.Workspace != null) host.Workspace.DocumentMoved(this);
         }
 
         private bool MayDiscard()
@@ -663,6 +741,7 @@ namespace HtmlNotes
             layout.Controls.Add(bar, 0, 0);
 
             webView = new WebView2 { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            webView.KeyDown += delegate(object sender, KeyEventArgs key) { host.Workspace.WebShortcut(this, key); };
             layout.Controls.Add(webView, 0, 1);
             Shown += InitializeWebView;
             Shown += ApplyAppearance;
@@ -766,10 +845,12 @@ namespace HtmlNotes
             var browser = webView.CoreWebView2;
             string source = browser.Source;
             Uri uri;
+            var oldPath = DisplayedLocalPath;
             DisplayedLocalPath = Uri.TryCreate(source, UriKind.Absolute, out uri) && uri.IsFile ? uri.LocalPath : null;
             location.Text = DisplayedLocalPath ?? source;
             string title = browser.DocumentTitle;
             Text = (string.IsNullOrWhiteSpace(title) ? Path.GetFileName(startPath) : title) + " · 网页";
+            if (oldPath != DisplayedLocalPath) host.Workspace.DocumentMoved(this);
             back.Enabled = browser.CanGoBack;
             forward.Enabled = browser.CanGoForward;
             external.Enabled = ExternalBrowser.CanOpen(source);

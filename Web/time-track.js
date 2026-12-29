@@ -125,6 +125,15 @@
     }
     function coords(x,y) {
       const box = host.getBoundingClientRect();
+      const card=host.closest('[data-track-rotation]');
+      const turn=Number(card?.dataset.trackRotation);
+      if(turn){
+        const pivot={x:box.x+box.width/2,y:box.y+box.height/2};
+        const q=window.NoteGeometry.rotatePoint({x,y},pivot,-turn);
+        const k=Number(card.dataset.trackScale)*(typeof canvas!=='undefined'?canvas.viewport.zoom:1);
+        const a=host.clientWidth/2+(q.x-pivot.x)/k,b=host.clientHeight/2+(q.y-pivot.y)/k;
+        return vertical?{s:b,t:a}:{s:a,t:b};
+      }
       const a = (x-box.left) * host.clientWidth / (box.width || 1);
       const b = (y-box.top) * host.clientHeight / (box.height || 1);
       return vertical ? {s:b,t:a} : {s:a,t:b};
@@ -145,7 +154,8 @@
     function hitIndex(x,y) {
       const box = host.getBoundingClientRect();
       if (!layout || !box.width || !box.height || x<box.left || x>box.right || y<box.top || y>box.bottom) return -1;
-      return indexAt(coords(x,y).s);
+      const q=coords(x,y);
+      return q.s<0||q.s>length||q.t<0||q.t>cross?-1:indexAt(q.s);
     }
     // An object may obscure the target during a drag. Use local track
     // coordinates instead of elementFromPoint when testing in this direction.

@@ -13,7 +13,12 @@
   const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
   const time=n=>new Date(n.at).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
   const stat=changes=>['add','remove','change'].map((k,i)=>['新增 ','移除 ','改动 '][i]+changes.filter(d=>d.kind===k).length).join('   ·   ');
+  const source=n=>n.importInfo?.ai==='local'?'AI 协作接收':n.importInfo?.ai==='manual'?'AI 手动导入':'';
   const title=n=>n.name||n.title;
+  const summary=n=>{
+    const info=n.importInfo;
+    return source(n)?source(n)+' · '+info.layer+'\n新增 '+info.added+' · 更新 '+info.updated+' · 保留 '+info.kept+(info.timeline||''):'';
+  };
   const describe=d=>{
     if(!d)return '';
     const fmt=r=>Math.round(r.x)+', '+Math.round(r.y)+'  ·  '+Math.round(r.width)+' × '+Math.round(r.height);
@@ -31,13 +36,25 @@
       }
       return;
     }
+    if(e.target.closest?.('.workspace-tabs,.window-commands,.window-drag-space,#workspace-home,#tab-split'))return;
     if(!ui||!ui.s.preview||document.querySelector('#save-as-dialog[open],.vh-edit[open]'))return;
     const t=e.target,area=ui.c.elements.canvas;
     if(e.type==='keydown'){
-      if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();if(ui.menu)ui.closeMenu();else ui.s.cancel();return}
-      if(t===ui.filter)return;
+      if(e.key==='Escape'){
+        e.preventDefault();e.stopImmediatePropagation();
+        if(ui.menu)ui.closeMenu();
+        else if(ui.s.preview.cut)ui.s.abortCut();
+        else ui.s.cancel();
+        return;
+      }
+      if(t===ui.filter||t===ui.category)return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(e.repeat)return;
+      if(e.repeat||e.isComposing)return;
+      if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='x'){
+        ui.closeMenu();
+        if(!ui.s.preview.cut)ui.s.requestCut(ui.s.preview.target);
+        return;
+      }
       if(e.key==='Enter'&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.isComposing)ui.s.accept();
       if(e.key.toLowerCase()==='a'||e.key.toLowerCase()==='f')ui.zoom(e.key.toLowerCase()==='a'?1.2:1/1.2);
       return;
@@ -70,7 +87,13 @@
       this.detail=el('div','vh-detail');
       this.error=el('div','vh-error');this.error.hidden=true;
       const reset=button('◎',()=>{this.scale=1;this.refresh(true)},'定位当前节点并还原比例');
-      controls.append(filter,button('−',()=>this.scaleBy(.85),'缩小节点树'),reset,button('＋',()=>this.scaleBy(1.18),'放大节点树'));
+      const category=this.category=el('select');
+      category.setAttribute('aria-label','筛选操作记录');
+      category.title='仅淡化不匹配的操作，保留分支关系';
+      for(const [value,label] of [['','全部'],['ai','AI'],['named','已命名'],['pinned','受保护']])
+        category.append(new Option(label,value));
+      category.onchange=()=>this.refresh(true);
+      controls.append(category,filter,button('−',()=>this.scaleBy(.85),'缩小节点树'),reset,button('＋',()=>this.scaleBy(1.18),'放大节点树'));
       body.append(controls,graph,this.error,this.detail);
       filter.oninput=()=>this.refresh(false);
       this.toggle=$('toggle-versions');
@@ -105,7 +128,7 @@
       document.body.classList.toggle('history-preview',on);
       if(on){
         this.max(false);
-        this.blocked=[...document.querySelectorAll('.dock-panel:not(#versions-panel),#world,.canvas-footer,.topbar button:not(#toggle-versions)')].map(x=>[x,x.inert]);
+        this.blocked=[...document.querySelectorAll('.dock-panel:not(#versions-panel),#world,.canvas-footer,.document-actions button:not(#toggle-versions)')].map(x=>[x,x.inert]);
         for(const [e] of this.blocked)e.inert=true;
         this.c.elements.canvas.focus({preventScroll:true});
       }else for(const [e,before] of this.blocked||[])e.inert=before;
@@ -138,50 +161,60 @@
     draw(){
       const s=this.s,head=s.head,g=this.graph,field=this.field;
       if(!head)return;
-      const path=s.past(),active=new Set(path.map(x=>x.id)),kids=new Map(),pos=new Map();
+      const path=s.past(),active=new Set(path.map(x=>x.id)),pos=new Map();
+      const {parents,kids}=s.projection(),cut=s.preview?.cut;
       $('versions-count').textContent=Math.min(80,path.length-1)+' / 80';
-      for(const n of s.graph.values()){
-        if(!kids.has(n.parent))kids.set(n.parent,[]);
-        kids.get(n.parent).push(n);
-      }
+      const term=this.filter.value.trim().toLocaleLowerCase(),category=this.category.value;
+      const filtering=!!(term||category);
       let leaves=0,depth=0;
       const pitch=clamp((g.clientWidth/this.scale-8)/2,155,220),gap=Math.floor(pitch/2);
       const place=(n,d)=>{
         const child=kids.get(n.id)||[];
-        const folded=n.folded&&!child.some(x=>active.has(x));
+        const folded=!filtering&&n.folded&&!cut?.nodes.has(n.id)&&!child.some(x=>active.has(x));
         const points=folded?[]:child.map(x=>place(x,d+1));
         const x=points.length?(points[0]+points.at(-1))/2:leaves++;
         depth=Math.max(depth,d);
-        pos.set(n.id,{x:19+x*pitch,y:30+d*gap,n,folded,branch:child.length>1});
+        pos.set(n.id,{x:28+x*pitch,y:30+d*gap,n,folded,branch:child.length>1});
         return x;
       };
       for(const root of kids.get(null)||[])place(root,0);
-      const width=leaves*pitch+6,height=(depth+1)*gap+8;
+      const width=leaves*pitch+14,height=(depth+1)*gap+8;
       const stage=el('div','vh-stage');stage.style.cssText='width:'+width+'px;height:'+height+'px;transform:scale('+this.scale+')';
       field.style.width=width*this.scale+'px';field.style.height=height*this.scale+'px';
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('width',width);svg.setAttribute('height',height);stage.append(svg);
-      const term=this.filter.value.trim().toLocaleLowerCase();
       let hit=null;
       for(const {x,y,n,folded,branch} of pos.values()){
-        const parent=pos.get(n.parent);
+        const parent=pos.get(parents.get(n.id));
         if(parent){
           const dx=x-parent.x,k=Math.sign(dx)*Math.min(gap/2,Math.abs(dx)/2);
           const path=document.createElementNS(svg.namespaceURI,'path');
           path.setAttribute('d','M'+parent.x+' '+parent.y+' l'+k+' '+Math.abs(k)+' L'+(x-k)+' '+(y-Math.abs(k))+' L'+x+' '+y);
-          if(active.has(n.id))path.setAttribute('class','vh-path');
+          if(active.has(n.id))path.classList.add('vh-path');
+          if(n.prune)path.classList.add('vh-deletion-path');
+          if(cut?.nodes.has(n.id))path.classList.add('vh-removal-path');
           svg.append(path);
         }
-        const label=(n.pinned?'🔒 ':'')+n.no+'  '+title(n);
+        const label=(n.pinned?'🔒 ':'')+n.no+'  '+(source(n)?source(n)+' · ':'')+title(n);
         const btn=button('',()=>{this.max(false);s.begin(n)},label+'\n'+time(n)+(n.memo?'\n'+n.memo:''),'vh-node');
         btn.dataset.step=n.no;
+        if(source(n)){
+          btn.classList.add('vh-ai');
+          btn.title+='\n'+summary(n);
+        }
         btn.classList.toggle('vh-head',head===n);
         btn.classList.toggle('vh-selected',s.preview?.target===n);
         btn.classList.toggle('vh-branch',branch);
-        const found=!term||(label+' '+n.memo).toLocaleLowerCase().includes(term);
-        if(found&&!hit)hit={x,y};
-        if(!found)btn.classList.add('vh-dim');
+        btn.classList.toggle('vh-deletion',!!n.prune);
+        btn.classList.toggle('vh-removing',!!cut?.nodes.has(n.id));
+        if(n.prune)btn.title+='\n只移除操作记录，保留画布和附件';
+        const inGroup=!category||({ai:source(n),named:n.name,pinned:n.pinned})[category];
+        const found=inGroup&&(!term||[label,n.title,n.memo,summary(n)].join(' ').toLocaleLowerCase().includes(term));
+        if(found&&(!hit||n.no>hit.no))hit={x,y,no:n.no};
+        if(!found&&!cut?.nodes.has(n.id))btn.classList.add('vh-dim');
         btn.style.left=x-9+'px';btn.style.top=y-10+'px';
-        const dot=el('i'),txt=el('span','',label),sub=el('small','',s.preview?.target===n?'预览中':head===n?'当前版本':shortTime(n));
+        const text=n.prune&&!n.name?label.replace(/删除了 (\d+) 个历史节点/,'删除 $1 个节点'):label;
+        const dot=el('i'),txt=el('span','',text),sub=el('small','',
+          cut?.nodes.has(n.id)?(cut.error?'已选分支':'待删除'):s.preview?.target===n?'预览中':head===n?'当前版本':shortTime(n));
         btn.append(dot,txt,sub);
         btn.oncontextmenu=e=>{e.preventDefault();this.actions(e,n,branch)};
         btn.ondblclick=e=>{e.preventDefault();this.edit(n,'name')};
@@ -192,7 +225,7 @@
         };
         btn.onpointerleave=()=>{clearTimeout(this.hoverTimer);if(this.hovered&&!s.preview)this.clearMarks()};
         stage.append(btn);
-        if(kids.has(n.id)&&!active.has(n.id)){
+        if(!filtering&&kids.has(n.id)&&!active.has(n.id)){
           const fold=button(folded?'＋':'−',()=>{n.folded=!folded;this.refresh()},'展开或收起分支','vh-fold');
           fold.style.cssText='left:'+(x-26)+'px;top:'+(y+9)+'px';stage.append(fold);
         }
@@ -200,7 +233,8 @@
       stage.style.left=Math.max(0,(g.clientWidth-width*this.scale)/2)+'px';
       stage.style.setProperty('--node-label',(pitch-40)+'px');
       field.replaceChildren(stage);
-      const target=term?hit:pos.get(s.preview?.target.id||s.current);
+      const target=filtering&&!s.preview?hit:pos.get(s.preview?.target.id||s.current);
+      this.filter.title=filtering&&!hit?'没有符合条件的记录':this.filter.placeholder;
       if(target&&(this.follow||term)){
         g.scrollTop=target.y*this.scale-g.clientHeight*.55;
         g.scrollLeft=(target.x+78)*this.scale-g.clientWidth*.5;
@@ -217,7 +251,11 @@
       add('另存为新笔记…',()=>this.export(n));
       add('重命名节点',()=>this.edit(n,'name'));
       add('编辑备注',()=>this.edit(n,'memo'));
-      add(n.pinned?'取消保护':'保护此分支',()=>{n.pinned=!n.pinned;this.s.metadata()});
+      add(n.pinned?'取消保护':'保护此分支',()=>{
+        n.pinned=!n.pinned;this.notice('');this.s.metadata();
+        if(this.s.preview?.cut)this.s.requestCut(this.s.preview.target);
+      });
+      if(n.no!==0)add('删除此步及后续　Ctrl+X',()=>this.s.requestCut(n));
       if(n.parent&&!this.s.past().includes(n)&&this.s.children(n).length)
         add(n.folded?'展开后续节点':'收起后续节点',()=>{n.folded=!n.folded;this.refresh()});
       document.body.append(menu);
@@ -238,16 +276,45 @@
       const s=this.s,p=s.preview,body=this.detail;
       body.replaceChildren();
       if(!p){
-        body.append(el('small','','单击预览 · 右键另存或保护 · 拖动画布浏览'));
+        body.append(el('small','','单击预览 · Ctrl+X 删除分支 · 右键另存或保护'));
         const buttons=el('div','vh-actions');
         const undo=button('撤回',()=>s.c.history(false)),redo=button('重做',()=>s.c.history(true));
         undo.disabled=!s.c.undoStack.length;redo.disabled=!s.c.redoStack.length;
-        buttons.append(undo,redo,button('定位当前',()=>{this.filter.value='';this.refresh(true)}));body.append(buttons);
+        const ai=s.latestAI();
+        const recent=button('最近 AI',()=>{
+          const n=s.latestAI();
+          if(!n)return;
+          this.filter.value=this.category.value='';
+          this.max(false);s.begin(n);this.refresh(true);
+        },ai?'预览当前分支最近一次 AI 更新\n'+summary(ai):'当前分支暂无 AI 更新');
+        recent.disabled=!ai;
+        buttons.append(undo,redo,button('定位当前',()=>{this.filter.value=this.category.value='';this.refresh(true)}),recent);body.append(buttons);
         return;
       }
       const n=p.target;
+      if(p.cut){
+        const {nodes,error,main}=p.cut;
+        body.append(el('strong','vh-cut-heading',error?'无法删除此分支':'确认删除 '+nodes.size+' 个历史节点？'));
+        if(error)body.append(el('div','vh-cut-explanation',error));
+        else{
+          body.append(el('div','vh-cut-explanation','第 '+n.no+' 步及其全部后续节点将从树中移除。'+
+            (main?'保留第 '+s.head.no+' 步的画布成果。':'保留当前画布。')));
+          body.append(el('small','','不移动附件。删除后可按 Ctrl+Z 撤回。'));
+        }
+        const actions=el('div','vh-actions');
+        actions.append(button('取消删除',()=>s.abortCut()),button('退出预览',()=>s.cancel()));
+        if(!error)actions.append(button('确认删除',()=>s.confirmCut(),'仅删除记录，保留画布和附件','danger-action vh-confirm-cut'));
+        body.append(actions);
+        body.scrollTop=0;
+        return;
+      }
       body.append(el('strong','',p.whole?'回溯预览 · 第 '+s.head.no+' 步 → 第 '+n.no+' 步':'只读预览 · 第 '+n.no+' 步　当前 '+s.head.no));
-      body.append(el('div','vh-stats',stat(p.changes)));
+      body.append(el('div','vh-stats',!p.whole&&source(n)?summary(n):stat(p.changes)));
+      if(n.prune)body.append(el('small','',n.title+'，此操作保留画布和附件。'));
+      if(p.whole&&(p.restoreCount||p.hideCount)){
+        const changes=[p.restoreCount&&('恢复 '+p.restoreCount+' 个'),p.hideCount&&('移除 '+p.hideCount+' 个')].filter(Boolean);
+        body.append(el('small','',changes.join('，')+'历史节点。'));
+      }
       if(n.memo)body.append(el('small','',n.memo));
       this.position=el('div','vh-position');body.append(this.position);
       const nav=el('div','vh-actions');
@@ -255,11 +322,13 @@
         nav.append(button('上一处',()=>this.jump(-1)),button('下一处',()=>this.jump(1)));this.showInfo();
       }
       nav.append(button('另存此版',()=>this.export(n)));
+      if(n.no!==0)nav.append(button('删除分支',()=>s.requestCut(n),'Ctrl+X 删除此步及其后续节点','danger-action'));
       body.append(nav);
       const actions=el('div','vh-actions');
       actions.append(button('退出预览',()=>s.cancel()));
       if(n!==s.head)actions.append(button(p.whole?'确认回溯':'与当前版本比较',()=>s.accept(),null,'primary'));
       body.append(actions);
+      body.scrollTop=0;
     }
   };
 })();
@@ -276,13 +345,30 @@ Object.assign(window.NoteVersionTree.prototype,{
     this.position.textContent=(this.index+1)+' / '+this.active.length+'    '+d.verb+' · '+d.label+'\n'+d.place;
     if(d.before||d.after)this.position.textContent+='\n'+[box(d.before),box(d.after)].filter(Boolean).join(' → ');
   },
+  visibleChange(delta){
+    const c=this.c,area=c.elements.canvas,z=c.viewport.zoom;
+    return delta.findIndex(d=>d.page===c.page.id&&[d.after,d.before].some(b=>{
+      if(!b)return false;
+      const {x,y}=c.screen(b);
+      return (b.guide==='y'||(x<area.clientWidth&&x+Math.max(1,b.width*z)>0))&&
+             (b.guide==='x'||(y<area.clientHeight&&y+Math.max(1,b.height*z)>0));
+    }));
+  },
   spot(delta,temporary,hover=false){
     this.clearMarks();if(!delta?.length)return;
     this.active=delta;this.index=0;this.hovered=hover;
-    if(hover)this.paintMarks();else this.jump(0);
+    if(hover)this.paintMarks();
+    else if(temporary){
+      const visible=this.visibleChange(delta);
+      if(visible>=0){this.index=visible;this.paintMarks()}
+      else{
+        const target=delta.findIndex(d=>(d.after||d.before)&&this.c.note.pages.some(p=>p.id===d.page));
+        if(target>=0){this.index=target;this.jump(0,true)}
+      }
+    }else this.jump(0);
     if(temporary&&!hover)this.fade=setTimeout(()=>this.clearMarks(),1650);
   },
-  jump(dir){
+  jump(dir,keepZoom=false){
     if(!this.active)return;
     const c=this.c;
     this.index=(this.index+dir+this.active.length)%this.active.length;this.showInfo();
@@ -296,7 +382,7 @@ Object.assign(window.NoteVersionTree.prototype,{
       if(rect.x<0||rect.y<0||rect.x+b.width*k>w||rect.y+b.height*k>h||Math.max(b.width,b.height)*k<35){
         const v=c.pageViewport(true);
         const scale=.74*Math.min(w/Math.max(30,b.width),h/Math.max(30,b.height));
-        v.zoom=c.clampZoom(Math.min(scale,Math.max(k,1.5)));
+        v.zoom=keepZoom?k:c.clampZoom(Math.min(scale,Math.max(k,1.5)));
         v.x=w/2-(b.x+b.width/2)*v.zoom;
         v.y=h/2-(b.y+b.height/2)*v.zoom;
         c.renderViewport();

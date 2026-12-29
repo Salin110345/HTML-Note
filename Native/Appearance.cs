@@ -53,7 +53,7 @@ namespace HtmlNotes
             if (!(rawSize is int) || (int)rawSize < 12 || (int)rawSize > 24 || colors == null)
                 return null;
 
-            var themeIds = new HashSet<string>(new[] { "light", "dark", "warm" }, StringComparer.Ordinal);
+            var themeIds = new HashSet<string>(new[] { "light", "dark", "warm", "navy-coral" }, StringComparer.Ordinal);
             var customThemes = new List<Dictionary<string, object>>();
             var savedThemes = NoteFiles.Get(appearance, "customThemes") as IList;
             if (savedThemes != null)
@@ -103,9 +103,9 @@ namespace HtmlNotes
         private static Dictionary<string, object> NormalizeMotion(Dictionary<string, object> motion)
         {
             var result = NoteFiles.Obj();
-            foreach (var key in new[] { "inertia", "trails", "ruler" })
+            foreach (var key in new[] { "inertia", "trails", "ruler", "confetti" })
                 result[key] = NoteFiles.Get(motion, key) as bool? ?? true;
-            foreach (var key in new[] { "strength", "rebound", "trailStrength" })
+            foreach (var key in new[] { "strength", "rebound", "trailStrength", "confettiStrength" })
             {
                 var number = NoteFiles.Get(motion, key);
                 result[key] = number is int && (int)number >= 0 && (int)number <= 100 ? (int)number : 50;
@@ -178,9 +178,25 @@ namespace HtmlNotes
             return value is int ? (int)value : 14;
         }
 
+        // A missing profile returns null to the web editor so locally saved
+        // preferences can still load. Mirror its first-run colors for native UI.
+        // A saved light profile deliberately stores an empty color map.
+        private static readonly Dictionary<string, object> FirstRunColors = new Dictionary<string, object> {
+            { "topbar-background", "#0E2B53" }, { "body-text", "#0E2B53" },
+            { "toolbar-background", "#FFFFFF" }, { "selected-background", "#FFE6C9" },
+            { "selected-text", "#0E2B53" }, { "icon-color", "#2D4D73" },
+            { "button-background", "#FFFFFF" }, { "button-text", "#15375E" },
+            { "button-border", "#CBD7E6" }, { "muted-text", "#506580" },
+            { "input-background", "#FFFFFF" }, { "input-text", "#0E2B53" },
+            { "hover-background", "#FFF1E5" }, { "hover-text", "#0E2B53" },
+            { "pressed-background", "#FDD7A6" }, { "pressed-text", "#0E2B53" },
+            { "focus-color", "#B63B35" }
+        };
+
         internal static Color ThemeColor(Dictionary<string, object> appearance, string key, string fallback)
         {
-            var colors = NoteFiles.Get(appearance, "colors") as Dictionary<string, object>;
+            var colors = appearance == null ? FirstRunColors :
+                NoteFiles.Get(appearance, "colors") as Dictionary<string, object>;
             var value = NoteFiles.Get(colors, key) as string;
             return ColorTranslator.FromHtml(value ?? fallback);
         }

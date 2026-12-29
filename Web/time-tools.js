@@ -189,6 +189,7 @@ window.TimeTools = class TimeTools {
     }
   }
   format(a,b){
+    if (a.opacity == null) delete b.opacity; else b.opacity = a.opacity;
     if(a.type!=='text'&&b.type!=='text'){
       b.stroke=a.stroke??(geometry.isLine(a)?'#285d52':'#477c6e');
       if(geometry.isLine(a) && geometry.isLine(b) && window.NoteLineStyle.autoWidth(a)) delete b.strokeWidth;
@@ -228,6 +229,7 @@ window.TimeTools = class TimeTools {
     if(this.over&&c.items.has(this.over.id)){
       const item=c.items.get(this.over.id);
       if(this.over.kind==='style')c.paint(item,this.over,new Map(c.objects.map(i=>[i.id,i])));
+      if(this.over.kind==='style')item.style.opacity=this.over.opacity??'';
       item.classList.remove('time-brush-hover');c.timeline.decorate(item,this.over);
     }
     this.over=null;
@@ -239,6 +241,7 @@ window.TimeTools = class TimeTools {
       const hollow=!!tmp.noFill;
       tmp.noFill=o.noFill;
       c.paint(item,tmp,new Map(c.objects.map(i=>[i.id,i])));
+      item.style.opacity=tmp.opacity??'';
       // Preview just the paint. Keep the original hit shape and edge handles.
       if(hollow!==!!o.noFill)item.querySelector('svg path').setAttribute('fill',hollow?'none':tmp.fill);
     }else{

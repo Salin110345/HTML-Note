@@ -1,0 +1,76 @@
+/* The entire group label, including the chevron, is a single visual card.
+   Controls still have independent HTML button focus and hit areas. */
+.look-label {
+  position: relative; display:flex; align-items:center; flex:1; min-width:0; gap:1px;
+  border:1px solid var(--button-border); border-radius:6px; background:var(--layer-row-color);
+  color:var(--button-text); padding:0 3px;
+}
+.page-row .look-label { background:var(--layer-group-color); border-color:color-mix(in srgb,var(--icon-color) 18%,var(--button-border)) }
+.container-row .look-label { background:var(--layer-inner-color) }
+.page-row .look-label .page-select { font-size:var(--ui-font-size); font-weight:600; padding:5px 2px; min-height:2.25em; display:flex; align-items:center }
+.layer-tree-row .look-label .layer-row { padding:4px 3px; min-height:2em; }
+.container-row .look-label .layer-row { min-height:1.75em; padding:2px 3px; }
+.look-label :is(button.layer-row,button.page-select) {flex:0 1 auto; width:auto; position:static}
+.look-label :is(button.layer-row,button.page-select)::after {content:"";position:absolute;inset:0;z-index:1}
+.look-label :is(.look-read,.layer-state) {position:relative;z-index:2}
+.look-label .layer-name { white-space:nowrap; min-width:0; text-overflow:ellipsis; overflow:hidden }
+.look-label .layer-name:focus { outline:none }
+.look-label .layer-state[data-layer-control="expand"]{ width:18px; padding:0; min-height:1.9em }
+.look-label .layer-state[data-layer-control="expand"] svg { fill:currentColor; width:17px; height:17px }
+.look-label .layer-state[data-layer-control="expand"] svg path { stroke-width:0 }
+.look-label .layer-state[data-layer-control="expand"][aria-expanded="false"] svg path { d:path('M6 3 L14 9 L6 15 Z') }
+.look-label .layer-state[data-layer-control="expand"][aria-expanded="true"] svg path { d:path('M3 6 L15 6 L9 14 Z') }
+.look-label:hover { background:var(--hover-background); color:var(--hover-text) }
+.look-label:has([aria-current="true"]),.layer-tree-row[data-layer-selected] .look-label {
+  background:var(--selected-background); color:var(--selected-text);
+  border-color:var(--selection-accent);
+}
+.look-label:has([aria-current="true"]) { box-shadow:inset 3px 0 var(--selection-accent) }
+.look-label :is(.layer-row,.page-select,.layer-row[aria-current],.page-select[aria-current]),
+.layer-tree-row[data-layer-selected] .look-label .layer-row[aria-current] {
+  background:transparent; box-shadow:none; color:inherit; border:0; line-height:1.25
+}
+.look-label .look-read {
+  flex:none; line-height:1.35; min-width:0; display:flex; align-items:center; justify-content:center;
+  padding:1px 2px; background:transparent; color:color-mix(in srgb,var(--muted-text) 84%,transparent);
+  border:0; font-size:var(--ui-caption-size); font-variant-numeric:tabular-nums; border-radius:4px;
+}
+.look-read i { display:none; font-style:normal }
+.look-compact .look-read span { position:absolute; visibility:hidden; pointer-events:none }
+.look-compact .look-read i { display:inline }
+.look-label .look-read:hover:not(:disabled),.look-read[aria-expanded=true] { background:color-mix(in srgb,var(--selection-accent) 17%,transparent);color:var(--selected-text); }
+.look-label:has(.rename-field) .look-read { display:none }
+.look-label .rename-field { padding:4px 2px;flex:1;min-width:0 }
+.dock-panel .layer-tree .page-list-heading { padding:0 0 1px; flex-wrap:nowrap; gap:2px }
+.look-new-layer { font-size:var(--ui-heading-size);min-width:25px;padding:1px 4px; }
+.look-new-layer[aria-expanded=true] { color:var(--primary-text);background:var(--primary-background) }
+.look-field .look-value { min-width:4em;padding:2px 6px; height:1.95em; font-size:inherit; color:var(--input-text); border-color:var(--border-color); background:var(--input-background); font-variant-numeric:tabular-nums; }
+.look-field .look-value:hover { border-color:var(--selection-accent) }
+.look-add-menu,.look-popup {
+  position:fixed; inset:auto; z-index:1000; margin:0; padding:5px; max-width:calc(100vw - 8px); max-height:calc(100vh - 8px);
+  border:1px solid var(--border-color); color:var(--body-text); background:var(--popup-background); border-radius:9px;
+  box-shadow:0 6px 20px color-mix(in srgb,var(--shadow-color) 18%,transparent); font-size:var(--ui-small-size);
+}
+.look-add-menu:popover-open { display:grid; min-width:12em; gap:1px }
+.look-add-menu button { display:flex; align-items:center; justify-content:space-between; border:0; padding:6px 9px; background:transparent;font-size:inherit }
+.look-add-menu button:hover { background:var(--hover-background);color:var(--hover-text) }
+.look-add-menu small { color:var(--muted-text); padding-left:1em; }
+.look-popup:popover-open { display:grid; gap:8px; width:19em;padding:12px }
+.look-popup label { display:flex; align-items:center; gap:5px; font-weight:600 }
+.look-popup input[type=number] {margin-left:auto;font-size:inherit; width:5em; padding:3px;border:1px solid var(--border-color); color:var(--input-text); background:var(--input-background); border-radius:5px; font-variant-numeric:tabular-nums }
+.look-popup input[type=range] { display:block; margin:2px 0; width:100%; accent-color:var(--selection-accent);cursor:pointer }
+.look-stops {display:flex; gap:3px; flex-wrap:wrap}
+.look-stops button { flex:1; font-size:var(--ui-caption-size); padding:3px; }
+.look-stops button[aria-pressed=true] { color:var(--selected-text); background:var(--selected-background); border-color:var(--selection-accent) }
+.look-popup > small { color:var(--muted-text);text-align:center }
+.look-layer-brushing .look-label :is(.page-select,.layer-row) { cursor:copy }
+.look-layer-brushing .look-label:hover { outline:2px dashed var(--selection-accent) }
+.look-layer-brushing .look-label[data-sample] { outline:2px solid var(--selection-accent) }
+.look-surface { position:absolute; inset:0; pointer-events:none }
+.look-ghost-select { position:absolute; pointer-events:none; border:calc(2px / var(--canvas-zoom)) dashed var(--selection-accent); z-index:2147483642; transform-origin:center; }
+#world .look-surface .shape-object.fill-hollow { pointer-events:none }
+#world .look-surface .shape-object.fill-hollow>svg>path { pointer-events:stroke }
+#world .look-surface .fill-hollow>.shape-label { pointer-events:none }
+#world .look-surface .fill-hollow>.shape-label span,
+#world .look-surface .fill-hollow>:is(.shape-text-editor,.container-toggle,.frame-content) { pointer-events:auto }
+.canvas[data-mode=draw] #world .look-surface .shape-object.loaded-frame.fill-hollow { pointer-events:auto }

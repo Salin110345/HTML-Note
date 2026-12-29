@@ -1,0 +1,11 @@
+.rotate-field {gap:3px;white-space:nowrap}
+.rotate-field input { width:5em; padding-inline:3px; }
+.rotate-field button { min-width:1.85em; min-height:1.8em; padding:1px 4px; line-height:1.15; font-size:inherit }
+.rotate-knob { position:absolute; transform:translate(-50%,-50%); margin:0; padding:0; width:21px; height:21px; min-height:0; z-index:6; border-radius:50%; pointer-events:auto; cursor:grab; touch-action:none; background:var(--popup-background); color:var(--selection-accent); border:1px solid currentColor; box-shadow:0 1px 3px #0002; display:grid; place-items:center }
+.rotate-knob svg { fill:none; stroke:currentColor; stroke-width:1.65; stroke-linejoin:round; stroke-linecap:round; height:18px; width:18px; pointer-events:none }
+.rotate-knob:hover { background:var(--selection-accent); color:var(--popup-background) }
+.rotate-knob:not(.rotate-clamped)::before { content:""; position:absolute; top:50%; left:50%; height:13px; margin-top:10px; transform-origin:0 -10px; transform:rotate(var(--rotation)); border-left:1px solid var(--selection-accent);pointer-events:none }
+.rotate-knob[data-degrees]::after { content:attr(data-degrees);position:absolute;top:-4px;left:calc(100% + 6px);font-size:13px;color:var(--popup-background);background:var(--selection-accent);border-radius:4px;padding:4px 7px;pointer-events:none }
+.canvas:has(.rotate-knob[data-degrees]) {cursor:grabbing}
+.connector-handles:has(.rotate-knob) {z-index:5}
+

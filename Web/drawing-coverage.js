@@ -87,6 +87,7 @@ window.NoteDrawingCoverage = (() => {
       }
     }, host => {
       if (!above || obstruction || !canvas.timeline.shown(host)) return;
+      if (canvas.containers.bridges?.get(item)?.sheets.has(host)) return;
       const sheet = host.container;
       const title = NoteContainerTitle.height(sheet);
       if (overlaps({x:sheet.x, y:sheet.y-title, width:sheet.width, height:sheet.height+title}))

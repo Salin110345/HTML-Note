@@ -41,6 +41,21 @@ window.TimeControls = class TimeControls {
     this.write=action('笔记 → 节点','把笔记的显示状态写入节点',()=>m.transfer(true));
     this.restore=action('节点 → 笔记','将节点的显示状态写回笔记，可撤销',()=>m.transfer(false));
     this.note=node('span','time-caption');
+    for(const [button,toNode] of [[this.write,true],[this.restore,false]]){
+      const hint=()=>{
+        const scope=m.transferScope(toNode);
+        if(!scope)return;
+        button.title=button.textContent+' · '+scope.info;
+        button.setAttribute('aria-description',scope.info);
+        clearTimeout(this.tipTimer);
+        this.tip.textContent=button.title;this.tip.hidden=false;
+      };
+      const reset=()=>{if(this.tip.textContent===button.title)this.tip.hidden=true};
+      button.addEventListener('pointerenter',hint);
+      button.addEventListener('focus',hint);
+      button.addEventListener('pointerleave',reset);
+      button.addEventListener('blur',reset);
+    }
     this.bar.append(action('◀','上一个节点',()=>m.step(-1)),this.play,action('▶|','下一个节点',()=>m.step(1)),this.stop,this.speed,this.counter,
       this.view,this.write,this.restore,action('▾','选择覆盖范围和内容',()=>this.configure()),
       action('全部可见','递归显示所选图层的所有组件，保留容器开合',()=>m.reveal()),this.note);
@@ -53,9 +68,21 @@ window.TimeControls = class TimeControls {
     const reveal=action('◉  全部可见','恢复所选图层和容器内组件的可见性，不展开容器',()=>m.reveal(),'time-all');
     this.c.layerTrash.before(reveal);
     this.shortcuts=node('div','time-shortcuts');
-    this.hide=action('隐藏','隐藏选中组件或恢复隐藏组件 (H)',()=>m.hide(this.objects));
-    this.build=action('建时间轴','根据已选组件建立时间轴',()=>this.newTimeline());
-    this.addSelected=action('添加到时间轴','将已选组件关联到新节点',()=>{this.open(m.activeId);m.addLinks(this.objects.map(o=>o.id),m.insertIndex())});
+    this.shortcuts.hidden=true;
+    this.shortcuts.setAttribute('role','group');
+    this.shortcuts.setAttribute('aria-label','选中组件操作');
+    const inspector=this.c.objectProperties;
+    const shortcut=(label,title,run)=>action(label,title,()=>{
+      if(inspector.dialog.open){
+        inspector.commitEdits();
+        inspector.dialog.close();
+      }
+      run();
+    });
+    this.hide=shortcut('隐藏','隐藏选中组件或恢复隐藏组件 (H)',()=>m.hide(this.objects));
+    this.build=shortcut('建时间轴','根据已选组件建立时间轴',()=>this.newTimeline());
+    this.addSelected=shortcut('添加至时间轴','将已选组件关联到新节点',()=>{this.open(m.activeId);m.addLinks(this.objects.map(o=>o.id),m.insertIndex())});
+    this.hide.hidden=this.build.hidden=this.addSelected.hidden=true;
     this.shortcuts.append(this.hide,this.build,this.addSelected);
     this.properties=node('div','time-properties');
     this.properties.hidden=true;
@@ -75,7 +102,8 @@ window.TimeControls = class TimeControls {
       });
       label.append(input);this.properties.append(label);
     }
-    document.querySelector('.tools-panel .tools-content').append(this.shortcuts,this.properties);
+    inspector.controls.before(this.shortcuts);
+    inspector.content.append(this.properties);
     for(const bar of [scroll,this.bar])bar.addEventListener('wheel',e=>{
       if(bar.scrollWidth<=bar.clientWidth||e.ctrlKey||e.shiftKey||!e.deltaY)return;
       e.preventDefault();bar.scrollLeft+=e.deltaY;
@@ -98,8 +126,10 @@ window.TimeControls = class TimeControls {
   }
   selection(objects){
     this.objects=objects.filter(o=>o.type!=='timelineView');
-    this.shortcuts.hidden=!this.objects.length||!!this.c.edit||this.m.interactive;
-    this.addSelected.hidden=!this.m.active;
+    // Custom layouts can move these controls outside the group.
+    const hidden=!this.objects.length||!!this.c.edit||this.m.interactive;
+    this.shortcuts.hidden=this.hide.hidden=this.build.hidden=hidden;
+    this.addSelected.hidden=hidden||!this.m.active;
     this.hide.textContent=this.objects.length&&this.objects.every(o=>!this.m.shown(o))?'显示':'隐藏';
   }
   open(id){
@@ -161,7 +191,11 @@ window.TimeControls = class TimeControls {
     const scale=o.displayScale||1;
     c.place(item,{...o,width:o.width/scale,height:o.height/scale});
     item.style.transformOrigin='top left';
-    item.style.transform=scale===1?'':'scale('+scale+')';
+    item.style.transform=o.rotation?
+      'translate('+o.width/2+'px,'+o.height/2+'px) rotate('+o.rotation+'deg) scale('+scale+') translate(-50%,-50%)':
+      scale===1?'':'scale('+scale+')';
+    item.dataset.trackRotation=String(o.rotation||0);
+    item.dataset.trackScale=String(scale);
     item.classList.toggle('selected',c.selection.has(o.id));
     let card=m.cards.get(o.id);
     if(card?.item!==item||card.timelineId!==o.timelineId){

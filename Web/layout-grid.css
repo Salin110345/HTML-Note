@@ -1,0 +1,26 @@
+/* Only explicit layouts use this surface. Keeping the normal flex layout
+   allows the inspector to reflow with the dock until a grid is saved. */
+.tools-panel[data-bar-custom=true] .tools-content > :not(.bar-live-grid){display:none!important}
+.tools-panel[data-bar-custom=true] .tools-content{align-items:flex-start;justify-content:flex-start;overflow:auto}
+.bar-live-grid{display:flex;flex-direction:column;align-items:flex-start;flex:none;width:max-content;min-width:0;min-height:0;overflow:visible}
+.bar-live-grid [hidden],.bar-live-grid [data-bar-inactive]{display:none!important}
+.bar-line{display:flex;align-items:stretch;flex:none}
+.bar-cell{display:flex;box-sizing:border-box;min-height:0;flex:none;padding:2px}
+.bar-slot{display:flex;align-items:center;gap:2px;flex:1;min-width:0;min-height:0;overflow:hidden;zoom:var(--bar-scale)}
+.bar-slot.vertical{flex-direction:column;align-items:stretch}
+.bar-live-grid .bar-slot>:not([hidden]),.topbar .document-actions .bar-slot>button{
+  box-sizing:border-box;min-width:0;min-height:0;flex:1 1 0;max-width:100%;max-height:100%;height:100%;white-space:nowrap;
+  text-overflow:ellipsis;overflow:hidden;justify-content:center;margin:0}
+.bar-live-grid .bar-slot>button,.topbar .document-actions .bar-slot>button{padding:0 3px}
+.bar-live-grid .bar-slot>.bar-arrow,.topbar .document-actions .bar-slot>button.bar-arrow{flex:0 0 1.45em;padding:0}
+.bar-live-grid .bar-slot label{display:flex;align-items:center;gap:4px}
+.bar-live-grid .bar-slot :is(select,input){min-width:0;max-width:100%;flex-shrink:1;box-sizing:border-box}
+.bar-live-grid .bar-slot>label>input{flex:1 1 auto}
+.bar-live-grid .bar-slot>.ruler-actions button{min-width:0;height:100%;padding:0 4px}
+.bar-live-grid .bar-slot:focus-within{outline:1px solid var(--focus-color);border-radius:4px}
+.bar-menu{position:fixed;display:grid;gap:3px;z-index:10000;background:var(--toolbar-background);border:1px solid var(--border-color);
+  box-shadow:0 5px 22px #131d3026;min-width:112px;max-width:min(88vw,330px);max-height:60vh;overflow:auto;border-radius:9px;padding:5px}
+.bar-menu button{text-align:left;min-width:0;padding:6px 10px;white-space:normal}
+.bar-settings-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:7px 0}
+.bar-settings-row strong{min-width:6em}
+.lg-settings p,.bar-settings-row span{font-size:var(--ui-small-size);line-height:1.65}

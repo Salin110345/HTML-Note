@@ -19,9 +19,9 @@
   max-width: 42%;
 }
 
-.object-properties { font-size: var(--ui-caption-size); }
-.object-properties-message { margin: 0 0 5px; color: var(--muted-text); }
-.object-property-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.object-properties { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--ui-caption-size); }
+.object-properties-message { order: -4; flex-basis: 100%; margin: 0; color: var(--muted-text); }
+.object-property-fields { display: contents; }
 .object-property-field { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .object-property-label { color: var(--muted-text); white-space: nowrap; }
 .object-property-field :is(input, select) {
@@ -46,7 +46,7 @@
 .object-property-color[data-mixed] .object-property-label::after { content: ' · 多个值'; }
 .object-property-field :disabled { opacity: .6; cursor: default; }
 
-.object-properties[data-rich] .object-property-fields { gap: 3px 6px; }
+.object-properties[data-rich] { gap: 3px 6px; }
 .object-properties[data-rich] :is([data-property="strokeWidth"], [data-property="fontSize"], [data-property="textColor"]) { order: -2; }
 .object-properties[data-rich] .object-property-field :is(input, select),
 .object-property-action, #object-property-highlight { height: max(22px, 1.85em); }
@@ -133,7 +133,8 @@
 .object-properties-dialog-header {
   position: sticky;
   top: 0;
-  z-index: 3;
+  left: 0;
+  z-index: 5;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -145,8 +146,7 @@
 }
 .object-properties-dialog-header h2 { margin: 0; font-size: var(--ui-heading-size); }
 .object-properties-dialog-header button { padding: 4px 9px; font-size: var(--ui-small-size); }
-.object-properties-dialog .object-properties { padding: 12px; font-size: var(--ui-small-size); }
-.object-properties-dialog .object-property-fields { gap: 8px 12px; }
+.object-properties-dialog .object-properties { padding: 12px; gap: 8px 12px; font-size: var(--ui-small-size); }
 .object-properties-dialog .object-property-select { flex-basis: 100%; }
 .object-properties-dialog .object-property-number input { width: 5em; }
 

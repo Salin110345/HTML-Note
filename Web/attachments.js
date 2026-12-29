@@ -247,7 +247,7 @@
       for (const [key, draft] of this.markdownDrafts) {
         draft.attachment = rebaseAttachment(draft.attachment);
         const movedKey = this.markdownKey(draft.attachment) ?? key;
-        if (movedKey !== key) draft.key = movedKey;
+        if (movedKey !== key) { draft.key = movedKey; draft.targetPath = null; }
         drafts.set(movedKey, draft);
         if (this.inline?.key === key) this.inline.key = movedKey;
       }
@@ -478,6 +478,7 @@
       const lineEnding = data.text.match(/\r\n|\r|\n/)?.[0] ?? '\n';
       const source = this.markdownHistory.seed(draft ?? {}, attachment, data, text, lineEnding);
       source.encoding = data.encoding;
+      source.targetPath = data.path;
       this.markdownDrafts.set(this.markdownKey(attachment), source);
       this.markdownHistory.ask(source);
       return source;
@@ -561,13 +562,53 @@
       if (render) this.canvas.renderWorld();
     }
 
-    pendingDrafts(key) {
-      this.captureInline();
+    pendingDrafts(key, capture = true) {
+      if (capture) this.captureInline();
       return [...this.markdownDrafts].filter(([ref, draft]) =>
         !draft.passive && (key === undefined || key === ref) && (draft.pasting || draft.saving || draft.text !== draft.savedText)).map(([, draft]) => draft);
     }
 
+    saveTarget(draft) {
+      const a = draft.attachment;
+      const copy = a.mode !== 'direct' && a.managed !== false && (a.mode === 'copy' || a.managed === true);
+      return { label: copy ? '保存到笔记副本' : '保存到原件', path: draft.targetPath || draft.key || a.ref };
+    }
+
     hasDrafts() { return this.pendingDrafts().length > 0; }
+
+    // Whole-note first save copies files byte-for-byte except Markdown
+    // pictures. Those pictures may be renamed or still belong to a pending
+    // paste, so keep the existing explicit draft decision for that case.
+    firstSaveDrafts() {
+      const carry = [];
+      for (const draft of this.pendingDrafts()) {
+        if (draft.pasting || draft.saving || (draft.attachment.kind === 'markdown' &&
+            /Figure\//i.test(draft.text + '\n' + draft.savedText))) return null;
+        const key = this.markdownKey(draft.attachment);
+        const object = this.canvas.note.pages.flatMap(p => this.canvas.containers.allLayers(p))
+          .flatMap(l => l.objects).find(o => this.markdownKey(o.attachment) === key);
+        if (!object) return null;
+        carry.push({ id: object.id, draft });
+      }
+      return carry;
+    }
+
+    restoreFirstSaveDrafts(note, carry) {
+      if (!carry?.length) return;
+      const objects = note.pages.flatMap(p => this.canvas.containers.allLayers(p)).flatMap(l => l.objects);
+      for (const {id, draft} of carry) {
+        const attachment = objects.find(o => o.id === id)?.attachment ?? draft.attachment;
+        const key = this.markdownKey(attachment);
+        if (draft.key !== key) {
+          draft.key = key;
+          draft.targetPath = null;
+          draft.version = '';
+          draft.recent = [];
+        }
+        draft.attachment = attachment;
+        this.markdownDrafts.set(key, draft);
+      }
+    }
 
     resolveDrafts() { return this.resolveMarkdownDrafts(); }
 
@@ -599,7 +640,7 @@
         const ui = dialog(drafts.every(d=>d.attachment.kind==='markdown')?'未保存的 Markdown':'未保存的文本附件');
         ui.box.id = 'markdown-drafts-dialog';
         const list = element('ul', 'markdown-draft-files');
-        for (const draft of drafts) list.append(element('li', '', draft.attachment.name +
+        for (const draft of drafts) list.append(element('li', '', draft.attachment.name + ' · ' + this.saveTarget(draft).label + ' · ' + this.saveTarget(draft).path +
           (this.deletedMarkdown(draft) ? ' · 文件已移入回收站。请先取消并撤销删除，再保存草稿。' : '')));
         ui.body.append(list);
 
@@ -620,6 +661,7 @@
             if (draft.text !== draft.savedText) this.markdownHistory.replace(draft, draft.savedText, 0, draft.text.length);
             draft.error = '';
           }
+          this.options.changed?.();
           this.canvas.renderWorld();
           proceed = true;
           ui.box.close();
@@ -666,6 +708,7 @@
       draft.saving = this.callHost(draft.attachment.kind==='markdown'?'saveMarkdown':'saveSource', { attachment: draft.attachment, text, revision: draft.revision }).then((result) => {
         draft.revision = result.revision;
         draft.savedText = normalizeMarkdownText(result.text);
+        this.options.savedAttachment?.();
         draft.didSave = true;
         this.cache.clear();
         this.markdownHistory.publish(draft, savedFrom);
@@ -674,8 +717,10 @@
         throw error;
       }).finally(() => {
         draft.saving = null;
+        this.options.changed?.();
         this.canvas.renderWorld();
       });
+      this.options.changed?.();
       this.canvas.renderWorld();
       return draft.saving;
     }
@@ -703,9 +748,11 @@
         this.markdownHistory.replace(draft, normalizeMarkdownText(text), start, end, activeEditor);
       }).catch((error) => this.report(error)).finally(() => {
         if (draft.pasting === queue) draft.pasting = null;
+        this.options.changed?.();
         this.canvas.renderWorld();
       });
       draft.pasting = queue;
+      this.options.changed?.();
       this.canvas.renderWorld();
     }
 
@@ -723,7 +770,7 @@
       if (draft.attachment.kind==='markdown') editor.addEventListener('paste', (event) => this.pasteMarkdown(event, draft));
       editor.addEventListener('keydown', (event) => {
         if (event.isComposing || draft.composing) return;
-        if (event.ctrlKey && event.key.toLowerCase() === 's') {
+        if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
           event.preventDefault();
           event.stopPropagation();
           this.captureInline();
@@ -757,8 +804,10 @@
       const item=body.parentElement, c=this.canvas;
       const bounds=c.elements.canvas.getBoundingClientRect(), b=item.getBoundingClientRect();
       const zoom=c.viewport.zoom;
-      const scale=zoom*(c.getObject(this.inline.id)?.displayScale||1);
-      const expand=b.width<320||b.height<172||b.width/scale<265||b.height/scale<132||
+      const obj=c.getObject(this.inline.id);
+      const scale=zoom*(obj?.displayScale||1);
+      const width=zoom*item.offsetWidth,height=zoom*item.offsetHeight;
+      const expand=width<320||height<172||width/scale<265||height/scale<132||
         scale<.68||b.top<bounds.top||b.left<bounds.left||b.bottom>bounds.bottom||b.right>bounds.right;
       body.classList.toggle('inline-expanded',expand);
       if(!expand)return;
@@ -766,7 +815,11 @@
       const h=Math.max(40,Math.min(bounds.height-18,Math.max(b.height,254)));
       const x=Math.max(bounds.left+9,Math.min(b.left+(b.width-w)/2,bounds.right-9-w));
       const y=Math.max(bounds.top+9,Math.min(b.top+(b.height-h)/2,bounds.bottom-9-h));
-      for(const [key,value] of Object.entries({x:(x-b.left)/zoom,y:(y-b.top)/zoom,w,h})){
+      // Compact editors temporarily expand upright. Invert the frame rotation
+      // around its actual center before applying the editing viewport offset.
+      const offset=NoteGeometry.rotatePoint({x:x-b.left-b.width/2,y:y-b.top-b.height/2},{x:0,y:0},-(obj?.rotation||0));
+      body.style.setProperty('--edit-turn',-(obj?.rotation||0)+'deg');
+      for(const [key,value] of Object.entries({x:(offset.x+width/2)/zoom,y:(offset.y+height/2)/zoom,w,h})){
         body.style.setProperty('--edit-'+key,value+'px');
       }
       body.style.setProperty('--edit-scale',1/zoom);
@@ -779,6 +832,10 @@
       status.title = status.textContent;
       status.classList.toggle('attachment-error', Boolean(draft.error));
       frame.markdownControls.hidden = !editing && !dirty && !draft.pasting && !draft.saving;
+      const target = this.saveTarget(draft);
+      frame.saveMarkdown.textContent = target.label;
+      frame.saveMarkdown.title = target.label + ' · Ctrl+S\n' + target.path;
+      if (!draft.passive) this.options.changed?.();
       frame.saveMarkdown.disabled = Boolean(draft.pasting || draft.saving) || !dirty;
     }
 
@@ -794,7 +851,7 @@
         if (!frame.markdownControls) {
           frame.markdownStatus = element('span', 'frame-markdown-status');
           frame.markdownStatus.setAttribute('role', 'status');
-          frame.saveMarkdown = button(object.attachment.kind==='markdown'?'保存 Markdown':'保存文件', () => {
+          frame.saveMarkdown = button(this.saveTarget(draft).label, () => {
             if (!this.editable(object.id)) return;
             this.captureInline();
             this.writeMarkdown(draft).catch((error) => this.report(error));

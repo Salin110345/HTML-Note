@@ -3,8 +3,7 @@
 window.NoteGeometry = (() => {
   const types = [
     { name: '图形', tools: [['rectangle', '矩形'], ['roundedRectangle', '圆角矩形'], ['diamond', '菱形'], ['ellipse', '椭圆'], ['triangle', '三角形'], ['hollowRectangle', '无填充矩形']] },
-    { name: '箭头', tools: [['arrow', '箭头'], ['doubleArrow', '双向箭头']] },
-    { name: '线条', tools: [['straight', '直线'], ['dashed', '虚线'], ['wave', '波浪线']] }
+    { name: '线条', tools: [['arrow', '单箭头'], ['doubleArrow', '双向箭头'], ['straight', '直线'], ['dashed', '虚线'], ['wave', '波浪线']] }
   ];
   const lineTypes = new Set(types.slice(1).flatMap((row) => row.tools.map(([id]) => id)));
   lineTypes.add('curve'); // Preserve the shape and checksum of existing notes. No new tool.
@@ -65,9 +64,56 @@ window.NoteGeometry = (() => {
     return { x:object.x + object.width/2, y:object.y + object.height/2, anchor:8, objectId:object.id };
   }
 
+  // Boxes keep their unrotated size. Centers and logical line points are in
+  // canvas coordinates, so nested containers never rotate a child twice.
+  function angle(value) {
+    if (!Number.isFinite(value)) return 0;
+    const degrees = ((value % 360) + 360) % 360;
+    return degrees < 1e-8 || degrees > 360-1e-8 ? 0 : degrees;
+  }
+  function rotatePoint(p, pivot, degrees) {
+    if (!degrees) return p;
+    const rad=degrees*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad);
+    const x=p.x-pivot.x,y=p.y-pivot.y;
+    return {...p,x:pivot.x+c*x-s*y,y:pivot.y+s*x+c*y};
+  }
+  function localPoint(rect, point) {
+    return rect?.rotation ? rotatePoint(point,center(rect),-rect.rotation) : point;
+  }
+  function worldPoint(rect, point) {
+    return rect?.rotation ? rotatePoint(point,center(rect),rect.rotation) : point;
+  }
+  function rotatedRect(rect, frame, contour=false) {
+    // Project onto another frame's axes when measuring contents for auto-fit.
+    const t=angle((rect.rotation||0)-(frame?.rotation||0));
+    const c=localPoint(frame,center(rect));
+    let w=rect.width,h=rect.height;
+    if(contour && shapes[rect.type] && !rect.exactBounds){w*=.94;h*=.94}
+    let x=c.x,y=c.y;
+    if (t) {
+      const rad=t*Math.PI/180,cos=Math.abs(Math.cos(rad)),sin=Math.abs(Math.sin(rad));
+      if(contour && rect.type==='ellipse'){
+        [w,h]=[Math.hypot(w*cos,h*sin),Math.hypot(w*sin,h*cos)];
+      }else if(contour && rect.type==='diamond'){
+        [w,h]=[Math.max(w*cos,h*sin),Math.max(w*sin,h*cos)];
+      }else if(contour && rect.type==='triangle'){
+        const points=[{x,y:y-h/2},{x:x-w/2,y:y+h/2},{x:x+w/2,y:y+h/2}].map(p=>rotatePoint(p,c,t));
+        const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+        w=Math.max(...xs)-Math.min(...xs);h=Math.max(...ys)-Math.min(...ys);
+        x=Math.min(...xs)+w/2;y=Math.min(...ys)+h/2;
+      }else{
+        const inset=(u,v)=>contour&&rect.type==='roundedRectangle'?u*v/(u+v||1):0;
+        const trim=inset(w*cos*9/47,h*sin*10/47);
+        const trimY=inset(w*sin*9/47,h*cos*10/47);
+        [w,h]=[w*cos+h*sin-trim,w*sin+h*cos-trimY];
+      }
+    }
+    return {x:x-w/2,y:y-h/2,width:w,height:h};
+  }
+
   function edgeAnchors(object) {
     const locations = shapeSpace(object).anchors[object.type] ?? exactAnchors.rectangle;
-    return locations.map(([x, y], anchor) => ({ x: object.x + object.width * x, y: object.y + object.height * y, anchor, objectId: object.id }));
+    return locations.map(([x, y], anchor) => worldPoint(object,{ x: object.x + object.width * x, y: object.y + object.height * y, anchor, objectId: object.id }));
   }
 
   function anchors(object) {
@@ -79,10 +125,11 @@ window.NoteGeometry = (() => {
   // use the original quadratic arcs (radii 9 and 10 in the 94-unit outline).
   function outline(object) {
     const inset = Object.hasOwn(shapes,object.type) && !object.exactBounds ? .47 : .5;
-    return { ...center(object), type:object.type, rx:object.width*inset, ry:object.height*inset };
+    return { ...center(object), type:object.type, rotation:object.rotation, rx:object.width*inset, ry:object.height*inset };
   }
 
   function contains(box, point) {
+    if(box.rotation)point=rotatePoint(point,box,-box.rotation);
     const x = Math.abs((point.x-box.x)/box.rx), y = (point.y-box.y)/box.ry;
     if (!(x<=1 && Math.abs(y)<=1)) return false;
     switch (box.type) {
@@ -114,8 +161,9 @@ window.NoteGeometry = (() => {
       const object = objects[i];
       if (isLine(object)) continue;
       const pad = radius + 3;
-      if (point.x < object.x - pad || point.x > object.x + object.width + pad ||
-          point.y < object.y - pad || point.y > object.y + object.height + pad) continue;
+      const local=localPoint(object,point);
+      if (local.x < object.x - pad || local.x > object.x + object.width + pad ||
+          local.y < object.y - pad || local.y > object.y + object.height + pad) continue;
       const c = center(object), d = measure(point,c).length;
       let best = accepts(c) && (d < radius || (!object.noFill && containsPoint(object,point))) ? c : null;
       let distance = best ? d : Infinity;
@@ -242,6 +290,7 @@ window.NoteGeometry = (() => {
   // A straight ray from the center meets a convex shape at one distance.
   // Solve this common case directly, in the same normalized space as contains.
   function rayFraction(box, end) {
+    if(box.rotation)end=rotatePoint(end,box,-box.rotation);
     const x=Math.abs(end.x-box.x)/box.rx, y=(end.y-box.y)/box.ry;
     const extent=Math.max(x,Math.abs(y));
     if (!extent) return Infinity;
@@ -268,6 +317,7 @@ window.NoteGeometry = (() => {
   // a separating side or tangent rules out a crossing. Test actual curve segments, since
   // a bent line can leave a shape and later pass through it again.
   function outside(box,hull) {
+    if(box.rotation)hull=hull.map(p=>rotatePoint(p,box,-box.rotation));
     const all = predicate => hull.every(p=>predicate((p.x-box.x)/box.rx,(p.y-box.y)/box.ry));
     if (all(x=>x>1) || all(x=>x< -1) || all((x,y)=>y>1) || all((x,y)=>y< -1)) return true;
     if (box.type==='diamond') return all((x,y)=>x+y>1) || all((x,y)=>x-y>1) ||
@@ -558,7 +608,8 @@ window.NoteGeometry = (() => {
 
   function insideMarquee(object, rect, find) {
     if (!isLine(object)) {
-      return inRect(object, rect) && inRect({ x: object.x + object.width, y: object.y + object.height }, rect);
+      const b=object.rotation?rotatedRect(object,null,true):object;
+      return inRect(b, rect) && inRect({ x:b.x+b.width, y:b.y+b.height },rect);
     }
     const points = linePoints(object, find);
     return inRect(points.from, rect) && inRect(points.to, rect) &&
@@ -582,7 +633,7 @@ window.NoteGeometry = (() => {
   }
 
   return { types, shapes, shapeSpace, frameInset, isLine, isFrame, isBareShape, drawBox, drawLine,
-    anchors, center, containsPoint, measure, snap, snapTargets, snapBackground, bendAt, linePoints,
+    angle, rotatePoint, localPoint, worldPoint, rotatedRect, anchors, center, containsPoint, measure, snap, snapTargets, snapBackground, bendAt, linePoints,
     lineBends, setBends, waypointAt, addWaypoint,
-    pathFor, internalPath, arrowsFor, lineBounds, insideMarquee };
+    pathFor, internalPath, arrowsFor, lineBounds, lineSegments, arrowheads, at, insideMarquee };
 })();

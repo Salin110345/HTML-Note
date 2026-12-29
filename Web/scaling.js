@@ -135,7 +135,7 @@ window.NoteScaling = class NoteScaling {
       }
     };
     const stop = label => {
-      c.notifyBlocked(label + '已锁定，未缩放任何组件。请先解锁。');
+      c.notifyBlocked(label + (scope.rotate?'已锁定，未旋转任何组件。请先解锁。':'已锁定，未缩放任何组件。请先解锁。'));
     };
     const roots = [...scope.roots];
     const groups = new Set(roots.map(o=>o.groupId).filter(Boolean));
@@ -304,7 +304,7 @@ window.NoteScaling = class NoteScaling {
   start(event) {
     const handle = event.target.closest('.resize-handle');
     const edge = handle?.dataset.edge;
-    if (!handle || (this.c.mode === 'delete' && !event.altKey)) return false;
+    if (!handle) return false;
     const group = handle.closest('.scale-bounds');
     const frame = handle.closest('.container-window');
     const ratioOnly = this.locked && !group && !frame && !event.altKey;
@@ -333,7 +333,16 @@ window.NoteScaling = class NoteScaling {
     const top = plan.box.top - (sheet && !sheet.titleHeight ? NoteContainerTitle.height(sheet) : 0);
     const pivot = {x:edge.includes('w') ? right : edge.includes('e') ? left : (left+right)/2,
       y:edge.includes('n') ? bottom : edge.includes('s') ? top : (top+bottom)/2};
-    const vx = 2*(plan.center.x-pivot.x), vy = top+bottom-2*pivot.y;
+    let vx = 2*(plan.center.x-pivot.x), vy = top+bottom-2*pivot.y;
+    const owner=sheet||(!group&&scope.roots.length===1&&scope.roots[0]);
+    if(owner?.rotation){
+      const px=edge.includes('w')?owner.x+owner.width:edge.includes('e')?owner.x:owner.x+owner.width/2;
+      const y0=owner.y-(sheet&&!sheet.titleHeight?NoteContainerTitle.height(sheet):0);
+      const py=edge.includes('n')?owner.y+owner.height:edge.includes('s')?y0:(y0+owner.y+owner.height)/2;
+      Object.assign(pivot,geometry.worldPoint(owner,{x:px,y:py}));
+      const v=geometry.rotatePoint({x:owner.x*2+owner.width-2*px,y:y0+owner.y+owner.height-2*py},{x:0,y:0},owner.rotation);
+      vx=v.x;vy=v.y;
+    }
     c.pointer = {type:'scale',id:event.pointerId,x:event.clientX,y:event.clientY,
       vx,vy,pivot,plan,original:plan.before,ratioOnly};
     c.elements.canvas.setPointerCapture(event.pointerId);

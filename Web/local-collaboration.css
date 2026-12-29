@@ -1,0 +1,7 @@
+#local-collaboration[aria-pressed="true"] {
+  color: var(--selection-accent,#166b5b);
+  font-weight: 600;
+  box-shadow: inset 0 -2px currentColor;
+}
+#local-collaboration[data-state="wait"] { color: #805610; }
+#local-collaboration[data-state="error"] { color: #b33626; }

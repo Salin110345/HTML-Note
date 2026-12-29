@@ -2,7 +2,7 @@
 
 (() => {
   const { element, button, dialog, labeled } = window.NoteFilesUi;
-  const properties = ['text','richText','fontSize','textColor','fill','fillOpacity','noFill','stroke','labelBackground','labelColor'];
+  const properties = ['text','richText','fontSize','textColor','fill','fillOpacity','opacity','noFill','stroke','labelBackground','labelColor'];
   // The local magnification of a direct reference is not a style change at its source.
   function viewFonts(data, factor, base) {
     const scaled = (value, original) => {

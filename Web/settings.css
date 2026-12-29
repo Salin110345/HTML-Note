@@ -116,3 +116,44 @@
 .save-paths-fields { display: grid; gap: 9px; }
 .save-paths-fields [hidden] { display: none; }
 #save-paths-dialog .settings-instruction { overflow-wrap: anywhere; }
+
+/* The navy file bar needs light local foregrounds. Retain these on a custom
+   copy with the same header and body text without changing the other presets. */
+:root[data-navy-coral] :is(.topbar,.lib-top) {
+  color: #FFFFFF;
+  --body-text: #FFFFFF;
+  --muted-text: #DCE7F6;
+  --icon-color: #FFFFFF;
+  --button-background: #1D3D66;
+  --button-text: #FFFFFF;
+  --button-border: #446187;
+  --border-color: #446187;
+  --divider-color: #446187;
+  --focus-color: #FDD7A6;
+  --selection-accent: #FDD7A6;
+  --primary-background: #FE6256;
+  --primary-text: #0E2B53;
+  --error-text: #FFC2BE;
+}
+:root[data-navy-coral] :is(.topbar,.lib-top) .app-mark {
+  box-shadow: 0 0 0 1px #FFFFFF70;
+  border-radius: 21%;
+}
+:root[data-navy-coral] :is(.topbar,.lib-top) button.primary {
+  font-weight: 650;
+}
+:root[data-navy-coral] :is(.topbar,.lib-top) button.primary:hover {
+  background: #FDD7A6;
+  border-color: #FDD7A6;
+  color: #0E2B53;
+}
+:root[data-navy-coral] :is(.topbar,.lib-top) button.primary:active {
+  background: #FFE6C9;
+  border-color: #FFE6C9;
+}
+:root[data-navy-coral] .lib-ops .is-star .lib-icon {color: #E04E43}
+:root[data-navy-coral] .lib-nav .lib-branch.active:not([aria-selected=false]),
+:root[data-navy-coral] .lib-line.selected {box-shadow: inset 3px 0 #FE6256}
+:root[data-navy-coral] :is(.mode-button,.drawing-button)[aria-pressed="true"],
+:root[data-navy-coral] .page-select[aria-current="true"] {box-shadow: inset 0 -2px #FE6256}
+:root[data-navy-coral] #settings-theme {font-weight:600}

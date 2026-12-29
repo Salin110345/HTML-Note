@@ -42,7 +42,8 @@
     m.seek(k);
     ok(c.items.has('child')&&!c.getObject('C').container.expanded,'auto expansion');
     c.pageList.querySelector('.page-row [data-layer-control=visibility]').click();
-    c.pageList.querySelector('.layers-list-heading button').click();
+    c.pageList.querySelector('.look-new-layer').click();
+    ok(!document.querySelector('.look-add-menu:popover-open'),'preview enabled layer creation');
     c.elements.world.querySelector('.container-fit').click();
     ok(JSON.stringify(c.note)===original,'preview modified document');
     m.options.containers='highlight';m.seek(k);

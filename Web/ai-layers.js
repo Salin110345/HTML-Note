@@ -426,7 +426,7 @@
   function changes(a,b) {
     const lines=[];
     const names={text:'文字',x:'横坐标',y:'纵坐标',width:'宽度',height:'高度',fontSize:'字号',stroke:'描边',strokeWidth:'线宽',
-      fill:'填充',fillOpacity:'填充不透明度',noFill:'无填充',titleHeight:'栏头厚度',type:'类型',hidden:'隐藏',groupId:'分组',start:'起点',end:'终点',container:'容器',layers:'图层',
+      fill:'填充',fillOpacity:'填充不透明度',opacity:'组件不透明度',rotation:'旋转角度',noFill:'无填充',titleHeight:'栏头厚度',type:'类型',hidden:'隐藏',groupId:'分组',start:'起点',end:'终点',container:'容器',layers:'图层',
       objects:'组件',expanded:'展开',objectId:'关联组件',anchor:'吸附点',richText:'富文本'};
     function visit(x,y,path) {
       if (lines.length>15 || x===y) return;
@@ -605,6 +605,8 @@
       const matches=page.layers.filter(l=>l.name===name);
       if (matches.length>1) throw new Error('当前页有多个同名 AI 图层，请先区分图层名。');
       const old=matches[0];
+      if (options.background && (!old || old.id!==options.targetId || !source))
+        throw new Error('指定的协作图层已改变。');
       if (page.locked || old?.locked) throw new Error('请先解锁目标图层或图层组。');
       if (old && !source) throw new Error('已有同名 AI 图层，请另取名称。');
       if (source && !ai(source)) throw new Error('只能导入【AI】图层。');
@@ -623,6 +625,12 @@
       index(full.layers,byId,'来源图层');
       const plan=timelinePlan(incoming,options.sourcePage,page,layer);
       const {rows,known,pendingReview}=planItems(layer,{objects:plan.objects},old,plan);
+      if (options.background) {
+        for (const row of rows) {
+          const o=row.current;
+          if (o && (o.attachment || o.reference || o.container || o.type==='timelineView')) row.action='protected';
+        }
+      }
       for (const row of rows) if (row.action==='review-new' && row.item.type==='timelineView' &&
           plan.available.get(row.item.timelineId)?.action==='add') row.action='add';
       const combined=[...rows,...plan.tracks];
@@ -646,7 +654,10 @@
       if (old && !pending.length && !result.changed) return summary;
       await options.verify?.();
       checkTarget();
-      const items=pending.length ? await copyFiles(c,pending,path) : [];
+      // The local receiver accepts only plain shapes and lines. It never copies assets.
+      if (options.background && (result.changed || pending.some(o=>o.attachment || o.reference || o.container)))
+        throw new Error('协作仅支持普通图形和连线。');
+      const items=pending.length && !options.background ? await copyFiles(c,pending,path) : pending;
       if (pending.some(o=>o.attachment || o.container)) await options.verify?.();
       checkTarget();
       const merged=validate(items);
@@ -657,6 +668,7 @@
           pendingReview.delete(row.key);
         } else if (row.action==='declined') pendingReview.add(row.key);
       }
+      options.beforeCommit?.();
       c.editState(()=>{
         if (!old) page.layers.push(layer);
         layer.objects=merged;
@@ -665,12 +677,14 @@
         if (plan.known.size) layer.aiTrackKeys=[...plan.known];
         if (pendingReview.size) layer.aiPending=[...pendingReview];
         else delete layer.aiPending;
+        if (options.background) return;
         c.note.activePageId=page.id;
         page.activeLayerId=layer.id;
         page.expanded=true;
         c.containers.activeId=null;
         c.selection.clear();
-      });
+      },null,source ? {ai:options.background?'local':'manual',layer:name,added:count('add'),
+        updated:count('update'),kept,timeline:result.status||''} : null);
       return source ? summary : '已新建 '+name;
     }
   };

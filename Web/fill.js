@@ -63,7 +63,7 @@ window.NoteFill = (() => {
     row.className = 'object-property-field fill-controls';
     const title = document.createElement('label');
     title.className = 'object-property-label';
-    title.textContent = '透明度';
+    title.textContent = '填充透明度';
     const slider = document.createElement('input');
     slider.type = 'range';
     slider.id = prefix+'transparency-range';

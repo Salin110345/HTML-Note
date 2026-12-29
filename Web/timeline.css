@@ -33,7 +33,8 @@
 .timeline-panel[data-orientation="vertical"] #timeline-picker{max-width:calc(100% - 118px);flex:1;min-width:50px}
 .timeline-panel[data-orientation="vertical"] .time-actions{order:5;flex-basis:100%}
 .timeline-panel[data-orientation="vertical"] .time-rail{min-height:160px}
-.time-shortcuts{font-size:var(--ui-small-size);flex-wrap:wrap;margin:0 2px}
+.time-shortcuts{order:-3;max-width:100%;flex-wrap:wrap;gap:4px}
+.time-shortcuts button{min-height:max(22px,1.85em);padding:2px 6px}
 .time-properties:not([hidden]){display:flex;flex:1 0 170px;flex-direction:column;gap:4px;max-width:280px;font-size:var(--ui-small-size)}
 .time-properties label{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .time-properties input{width:0;flex:1;min-width:72px;font:inherit;background:var(--input-background);color:var(--input-text);padding:3px 6px;border:1px solid var(--button-border);border-radius:5px}

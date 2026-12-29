@@ -41,7 +41,9 @@
       this.controls=node('section','review-controls');
       this.search=node('input');this.search.placeholder='搜索批注、摘录、回复或文件名';this.search.type='search';
       this.search.oninput=()=>this.draw();
-      this.filter=select('核对与处理状态',[['','全部状态'],['open','未解决'],['done','已解决'],['unchecked','未核对'],['checked','已核对'],['invalid','需要重新定位']],()=>this.draw());
+      this.checkState=select('核对状态',[['','全部核对状态'],['unchecked','未核对'],['checked','已核对']],()=>this.draw());
+      this.filter=select('解决状态',[['','全部解决状态'],['open','未解决'],['done','已解决']],()=>this.draw());
+      this.location=select('定位状态',[['','全部定位状态'],['invalid','需要重新定位']],()=>this.draw());
       this.by=select('批注来源',[['','所有来源'],...Object.entries(labels)],()=>this.draw());
       this.layer=select('图层',[],()=>this.draw());
       this.order=select('排序',[['recent','最近修改'],['created','最早创建'],['name','按文件名']],()=>this.draw());
@@ -62,7 +64,7 @@
       this.syncVisibility();
       const grid=node('div','review-grid');grid.append(node('strong','review-info','当前笔记'),this.display);
       const more=details('筛选与排序',false);const filters=node('div','review-grid');
-      filters.append(this.filter,this.by,this.layer,this.order,this.day,button('清除筛选',()=>{this.search.value=this.filter.value=this.by.value=this.layer.value=this.day.value='';this.draw()}));
+      filters.append(this.checkState,this.filter,this.location,this.by,this.layer,this.order,this.day,button('清除筛选',()=>{this.search.value=this.checkState.value=this.filter.value=this.location.value=this.by.value=this.layer.value=this.day.value='';this.draw()}));
       more.append(filters);
       this.stats=node('div','review-info');
       this.nav=node('div','review-row');
@@ -74,7 +76,7 @@
       const hide=node('label');hide.append(aiCheck,'隐藏画布上的 AI 批注');
       more.append(hide);
       const hint=node('p','review-info review-gesture-help',
-        '按 B 连续批注。Shift 单击整个文件、拖动圈选局部。Ctrl 拖选文字，Ctrl + Shift 矩形选字。Esc 取消。');
+        '按 B 或 Shift+Tab 为选中文字添加批注，未选文字时进入连续批注。Shift 单击整个文件、拖动圈选局部。Ctrl 拖选文字，Ctrl + Shift 矩形选字。Esc 取消。');
       more.append(hint);
       this.controls.append(grid,this.visibility,this.search,more,row(button('刷新',()=>this.refresh(true)),button('逐条核对',()=>this.begin()),button('导出 MD',()=>this.export()),button('返回视野',()=>c.comments.returnView())),this.stats,this.nav);
       this.body.append(this.controls,this.list,this.card);
@@ -102,7 +104,7 @@
     async showMissing(id){
       if(this.panel.hidden)$('toggle-review').click();
       this.search.value=this.layer.value=this.by.value=this.day.value='';
-      this.filter.value='invalid';this.session=null;
+      this.checkState.value=this.filter.value='';this.location.value='invalid';this.session=null;
       await this.refresh();
       const row=this.rows?.find(r=>r.comment.id===id);
       if(row){this.select(row);this.list.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});}
@@ -138,7 +140,9 @@
     draw(){
       const byState=(r)=>{
         const c=r.comment;
-        return !this.filter.value||({open:!c.resolved,done:c.resolved,checked:c.checked,unchecked:!c.checked,invalid:r.invalid})[this.filter.value];
+        return (!this.filter.value||!!c.resolved===(this.filter.value==='done'))&&
+          (!this.checkState.value||!!c.checked===(this.checkState.value==='checked'))&&
+          (!this.location.value||r.invalid);
       };
       const query=this.search.value.toLowerCase().trim();
       this.rows=this.entries.filter(r=>{

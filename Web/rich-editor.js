@@ -74,6 +74,8 @@
       root.setAttribute('role', 'textbox');
       root.setAttribute('aria-multiline', 'true');
       root.classList.add('rich-editor');
+      root.setAttribute('aria-keyshortcuts','Control+Shift+E');
+      root.title='选中文字后按 Ctrl+Shift+E 转为公式。点击框外查看排版。';
       listen(root, 'keydown', event => this.onKey(event));
       listen(root, 'beforeinput', event => this.beforeInput(event));
       listen(root, 'input', event => {
@@ -271,10 +273,31 @@
       } else this.pending = target;
     }
 
+    formula() {
+      this.capture();
+      const {from,to}=this.selection;
+      const value=this.doc.text.slice(from,to);
+      if(!value.trim())return;
+      const current=rich.formulas(this.doc.text).find(m=>m.start<to&&m.end>from);
+      if(current){
+        if(current.start!==from||current.end!==to)return;
+        const tail=rich.replace(this.doc,{from:to-2,to},{text:''});
+        this.set(rich.replace(tail,{from,to:from+2},{text:''}),{from,to:to-4});
+        return;
+      }
+      const block=value.includes('\n');
+      const tail=rich.replace(this.doc,caret(to),{text:block?'\\]':'\\)'});
+      this.set(rich.replace(tail,caret(from),{text:block?'\\[':'\\('}),{from,to:to+4});
+    }
+
     onKey(event) {
       if (window.NoteRichLists.key(this,event)) return;
       if (event.isComposing || this.composing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
+      if(event.shiftKey && key==='e'){
+        event.preventDefault();event.stopPropagation();
+        this.formula();return;
+      }
       const command = { b: 'bold', i: 'italic', u: 'underline' }[key];
       if (!command && key !== 'z' && key !== 'y') return;
       event.preventDefault();

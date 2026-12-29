@@ -251,13 +251,74 @@ window.NoteRichText = (() => {
     if (decorations.length) element.style.textDecorationLine = decorations.join(' ');
   }
 
+  // Retain the literal UTF-16 source as the light DOM. Formatting tools,
+  // selection offsets and draft history must never read KaTeX's own spans.
+  const hasFormula = text => typeof text === 'string' && /\\[([]/.test(text);
+  function formulas(text) {
+    const found=[];
+    let open;
+    for(const m of text.matchAll(/\\[\\()[\]]|\n/g)){
+      if(m[0]==='\\\\')continue;
+      if(m[0]==='\n'){
+        if(open&&!open.display)open=null;
+      }else if(!open){
+        if(m[0]==='\\('||m[0]==='\\[')open={start:m.index,display:m[0]==='\\['};
+      }else if(m[0]===(open.display?'\\]':'\\)')){
+        if(m.index>open.start+2)found.push({...open,end:m.index+2});
+        open=null;
+      }
+    }
+    return found;
+  }
+  let mathSheet;
+  function paintFormula(span,display) {
+    const raw=span.textContent;
+    try {
+      const output=document.createElement('span');
+      window.katex.render(raw.slice(2,-2),output,{displayMode:display,output:'html',strict:'ignore',
+        trust:false,throwOnError:true,maxExpand:600,maxSize:30});
+      if(!mathSheet){
+        const css=[...document.styleSheets].find(s=>s.href?.endsWith('/lib/katex.min.css'));
+        if(css&&CSSStyleSheet.prototype.replaceSync){
+          const sheet=new CSSStyleSheet({baseURL:css.href});
+          // The global KaTeX sheet already registers the bundled fonts.
+          sheet.replaceSync([...css.cssRules].filter(r=>r.type!==CSSRule.FONT_FACE_RULE)
+            .map(r=>r.cssText).join('\n')+'\n.katex-display{margin:.25em auto}.katex{font-size:1.05em}');
+          mathSheet=sheet;
+        }
+      }
+      const shadow=span.attachShadow({mode:'open'});
+      if(mathSheet)shadow.adoptedStyleSheets=[mathSheet];
+      else {
+        const link=document.createElement('link');
+        link.rel='stylesheet';link.href='lib/katex.min.css';shadow.append(link);
+      }
+      shadow.append(output);
+      span.className=display?'rich-math rich-display':'rich-math';
+      span.dataset.formula=raw;
+      span.title=raw;
+      span.setAttribute('aria-label',raw);
+    } catch {
+      if(span.shadowRoot)span.shadowRoot.replaceChildren(document.createElement('slot'));
+      span.title='公式暂时无法排版，已保留源码';
+    }
+  }
   function render(element, doc) {
     const fragment = document.createDocumentFragment();
     const paragraphLayout = lists.layout(doc);
+    const math=!element.classList.contains('rich-editor') && hasFormula(doc.text)?formulas(doc.text):[];
+    const rows=lines(doc);
+    let f=0;
     let n = 0;
     element.style.fontSize = doc.base.fontSize + 'px';
     element.style.color = doc.base.textColor;
-    for (const line of lines(doc)) {
+    for (let r=0;r<rows.length;r++) {
+      const line=rows[r];
+      let end=line.end;
+      // A display formula may span physical lines. Its source retains all
+      // newlines, and surrounding prose still uses the correct style runs.
+      for(let j=f;math[j]?.start<end;j++)
+        while(math[j].end>end && r+1<rows.length)end=rows[++r].end;
       const row = document.createElement('div');
       row.className = 'rich-line';
       row.style.textAlign = doc.align[line.i];
@@ -267,13 +328,18 @@ window.NoteRichText = (() => {
         row.append(document.createElement('br'));
       } else {
         const largest = [];
-        for (let i = n; doc.runs[i]?.start < line.end; i++) {
+        for (let i=n,at=line.start;at<end;) {
+          while(doc.runs[i]?.end<=at)i++;
           const run = doc.runs[i];
+          const formula=math[f]?.start===at?math[f++]:null;
+          const stop=formula?.end??Math.min(run.end,end,math[f]?.start??end);
           const span = document.createElement('span');
           applyStyle(span, run.style);
           largest.push(run.style.fontSize);
-          span.textContent = doc.text.slice(Math.max(run.start, line.start), Math.min(run.end, line.end));
+          span.textContent = doc.text.slice(at,stop);
+          if(formula)paintFormula(span,formula.display);
           row.append(span);
+          at=stop;
         }
         row.style.fontSize = largest.reduce((a, b) => Math.max(a, b), 0) + 'px';
       }
@@ -283,5 +349,5 @@ window.NoteRichText = (() => {
     element.replaceChildren(fragment);
   }
 
-  return { supports, load, save, state, format, copy, replace, insertionStyle, render, sample, paintRange };
+  return { supports, load, save, state, format, copy, replace, insertionStyle, render, sample, paintRange, hasFormula, formulas };
 })();

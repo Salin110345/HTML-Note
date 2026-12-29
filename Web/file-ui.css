@@ -181,7 +181,7 @@
 .canvas-object:has(> .frame-content.inline-expanded) { z-index:2147483645!important }
 .canvas-object.loaded-frame > .frame-content.inline-expanded {
   width:var(--edit-w)!important; height:var(--edit-h)!important;
-  inset:var(--edit-y) auto auto var(--edit-x); transform:scale(var(--edit-scale))!important;
+  inset:var(--edit-y) auto auto var(--edit-x)!important; transform:rotate(var(--edit-turn,0deg)) scale(var(--edit-scale))!important;
   box-sizing:border-box; padding:6px; border-radius:8px;
   outline:2px solid var(--selection-accent); background:var(--popup-background);
   box-shadow:0 7px 28px color-mix(in srgb,var(--shadow-color) 26%,transparent);

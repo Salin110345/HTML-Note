@@ -72,37 +72,60 @@
   max-width:100%; border:1px solid var(--border-color); padding:2px 4px;
 }
 .markdown-editor-open .cm-panel.cm-search label { white-space:nowrap; }
-.source-k { color:color-mix(in srgb,#9944db 78%,currentColor); }
-.source-s { color:color-mix(in srgb,#bd5d2c 78%,currentColor); }
-.source-c { color:color-mix(in srgb,#47895e 76%,currentColor); }
-.source-n { color:color-mix(in srgb,#256fcf 80%,currentColor); }
-.source-type { color:color-mix(in srgb,#14998c 70%,currentColor); }
-.source-fn { color:color-mix(in srgb,#2a73ab 80%,currentColor); }
-.source-attr { color:color-mix(in srgb,#bd3645 72%,currentColor); }
-.source-op { color:color-mix(in srgb,#a7528a 73%,currentColor); }
-.markdown-rendered { padding:3px 6px; }
+/* Preview, CodeMirror and Markdown fences all use the local parser's
+   token classes. light-dark follows the user's live colour scheme. */
+.attachment-preview { --code-ink:#001080; --code-key:#0000ff; --code-string:#a31515;
+  --code-comment:#008000; --code-number:#098658; --code-type:#267f99;
+  --code-call:#795e26; --code-attr:#0451a5; --code-op:#303030; }
+@supports (color: light-dark(black,white)) {
+  .attachment-preview { --code-ink:light-dark(#001080,#9cdcfe);
+    --code-key:light-dark(#0000ff,#569cd6); --code-string:light-dark(#a31515,#ce9178);
+    --code-comment:light-dark(#008000,#6a9955); --code-number:light-dark(#098658,#b5cea8);
+    --code-type:light-dark(#267f99,#4ec9b0); --code-call:light-dark(#795e26,#dcdcaa);
+    --code-attr:light-dark(#0451a5,#9cdcfe); --code-op:light-dark(#303030,#d4d4d4); }
+}
+.attachment-preview :is(.source-lines,.cm-content,.markdown-rendered pre code) { color:var(--code-ink); }
+.source-k { color:var(--code-key); }
+.source-s { color:var(--code-string); }
+.source-c { color:var(--code-comment); }
+.source-n { color:var(--code-number); }
+.source-type { color:var(--code-type); }
+.source-fn { color:var(--code-call); }
+.source-attr { color:var(--code-attr); }
+.source-op { color:var(--code-op); }
+.attachment-preview > .markdown-rendered {
+  margin-inline:auto; max-width:52em; line-height:1.68; padding:.8em clamp(8px,4%,2.3em) 1.3em;
+  font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;
+}
 .markdown-rendered :is(h1,h2,h3,h4,h5,h6) {
   font-weight:650;
   line-height:1.35;
   margin:.9em 0 .5em;
 }
 .markdown-rendered :is(h1,h2) { border-bottom:1px solid var(--divider-color); padding-bottom:.18em; }
-.markdown-rendered h1 { font-size:1.65em; }
-.markdown-rendered h2 { font-size:1.42em; }
-.markdown-rendered h3 { font-size:1.22em; }
+.markdown-rendered h1 { font-size:1.9em; }
+.markdown-rendered h2 { font-size:1.55em; }
+.markdown-rendered h3 { font-size:1.28em; }
 .markdown-rendered :is(h4,h5,h6) { font-size:1.06em; }
 .markdown-rendered hr { border:0; border-top:1px solid var(--divider-color); margin:.9em 0; }
 .markdown-rendered code { font-family:Consolas,'Microsoft YaHei UI',monospace; }
-.markdown-rendered pre { white-space:pre; tab-size:4; line-height:1.5; scrollbar-width:thin; }
+.markdown-rendered pre { white-space:pre; tab-size:4; line-height:1.5; padding:.65em .85em;
+  border:1px solid var(--divider-color); border-radius:.45em; font-size:.94em; }
+.markdown-rendered :not(pre)>code { padding:.08em .32em; font-size:.92em; }
 .markdown-rendered pre[data-language]::before {
   display:block; content:attr(data-language); color:var(--muted-text); font-size:.87em; padding-bottom:3px; user-select:none;
 }
-.markdown-rendered :is(ul,ol) { padding-left:1.52em; }
-.markdown-rendered p { margin:.35em 0 .62em; }
+.markdown-rendered :is(ul,ol) { padding-left:1.65em; }
+.markdown-rendered li { margin:.22em 0; }
+.markdown-rendered p { margin:.45em 0 .84em; }
 .markdown-rendered .task-item { list-style:none; }
 .markdown-rendered .markdown-task { display:inline-block; margin-left:-1.24em; width:1.2em; }
 .markdown-rendered th { font-weight:650; background:var(--preview-detail-background); }
-.markdown-rendered blockquote { padding:.24em .6em; background:var(--preview-detail-background); margin-right:0; }
+.markdown-rendered blockquote { padding:.12em .9em; border-left:.24em solid var(--border-color);
+  color:color-mix(in srgb,var(--preview-text) 76%,var(--preview-background)); margin:.9em 0; }
+.markdown-rendered :is(th,td) { padding:.36em .85em; }
+.markdown-rendered tbody tr:nth-child(even) { background:color-mix(in srgb,var(--preview-detail-background) 64%,transparent); }
+.markdown-rendered .katex-display { margin:.85em auto; }
 .markdown-rendered :is(blockquote,li)>:last-child,
 .markdown-rendered>:last-child { margin-bottom:0; }
 .markdown-rendered :is(blockquote,li)>:first-child,
@@ -112,3 +135,21 @@
 .markdown-rendered .math-inline { white-space:nowrap; }
 .markdown-rendered .math-inline .katex { font-size:1.04em; }
 .markdown-rendered .markdown-link { color:color-mix(in srgb,var(--primary-background) 75%,currentColor); }
+
+/* Keep the native hit area fixed. Only the painted part of the thumb
+   expands. overflow:auto suppresses the track on short attachments. */
+:is(.attachment-preview,.attachment-preview :is(.paged-list,.cm-scroller,.markdown-inline-editor,pre,table,.math-display)) {
+  scrollbar-width:auto!important;
+}
+.attachment-preview::-webkit-scrollbar,.attachment-preview ::-webkit-scrollbar {
+  width:10px; height:10px;
+}
+.attachment-preview::-webkit-scrollbar-thumb,.attachment-preview ::-webkit-scrollbar-thumb {
+  background:color-mix(in srgb,var(--preview-text) 45%,var(--preview-background));
+  background-clip:padding-box; border:3px solid transparent; border-radius:10px;
+}
+.attachment-preview::-webkit-scrollbar-thumb:hover,.attachment-preview ::-webkit-scrollbar-thumb:hover,
+.attachment-preview::-webkit-scrollbar-thumb:active,.attachment-preview ::-webkit-scrollbar-thumb:active {
+  border-width:1px; background-color:color-mix(in srgb,var(--preview-text) 65%,var(--preview-background));
+}
+.attachment-preview::-webkit-scrollbar-corner,.attachment-preview ::-webkit-scrollbar-corner { background:transparent; }

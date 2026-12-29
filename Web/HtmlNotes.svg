@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 320 320" role="img" aria-labelledby="title">
+  <title id="title">HtmlNotes · 页中页 · 藏蓝珊瑚</title>
+  <defs>
+    <clipPath id="keycap">
+      <rect x="10" y="10" width="300" height="300" rx="59"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#keycap)">
+    <g id="outer">
+      <rect width="320" height="320" fill="#0E2B53"/>
+      <path fill="#FF948D" d="M243.5 16 Q243.5 13 246 15.3 L301 69 Q304 72 299 72 H259 A15.5 15.5 0 0 1 243.5 56.5 Z"/>
+    </g>
+    <g id="middle">
+      <path fill="#FE6256" d="M89 55 H205 Q208 55 210 57 L262 107 Q264 109 264 112 V231 A44 44 0 0 1 220 275 H89 A44 44 0 0 1 45 231 V99 A44 44 0 0 1 89 55 Z"/>
+      <path fill="#FFA29A" d="M208 55.5 Q209 56 210 57 L262 107 Q263.5 108.5 264 110 H223 A15 15 0 0 1 208 95 Z"/>
+    </g>
+    <g id="inner">
+      <path fill="#FDD7A6" d="M106 96 H177 Q180 96 182 98 L220 136 Q222 138 222 141 V207 A32 32 0 0 1 190 239 H106 A32 32 0 0 1 74 207 V128 A32 32 0 0 1 106 96 Z"/>
+      <path fill="#FFE9C7" d="M180 96.5 Q181 97 182 98 L220 136 Q221.5 137.5 222 139 H192 A12 12 0 0 1 180 127 Z"/>
+    </g>
+    <g id="writing" fill="#0E2B53">
+      <rect x="99" y="141" width="80" height="16" rx="8"/>
+      <rect x="99" y="171" width="80" height="16" rx="8"/>
+    </g>
+    <path id="cursor" fill="#FFFFFF" d="M190 205 Q189.3 202 192 203.4 L268 244 Q271 245.6 268 247 L247 256.6 L289 312 L259 320 L230 269 L213 286.5 Q211 288.5 210.3 285.4 Z"/>
+  </g>
+</svg>

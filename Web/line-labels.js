@@ -96,11 +96,16 @@ window.NoteLineLabels = (() => {
       svg.append(defs);
       for (const path of [...svg.children].slice(0, 3)) path.setAttribute('clip-path', 'url(#' + clip.id + ')');
     }
-    const box = ({ x, y, width, height }) => 'M' + x + ' ' + y + 'h' + width + 'v' + height + 'h-' + width + 'z';
+    const box = b => {
+      const {x,y,width,height}=b;
+      if(!b.rotation)return 'M'+x+' '+y+'h'+width+'v'+height+'h-'+width+'z';
+      const pts=[[x,y],[x+width,y],[x+width,y+height],[x,y+height]];
+      return 'M'+pts.map(([x,y])=>{const p=NoteGeometry.worldPoint(b,{x,y});return p.x+' '+p.y}).join('L')+'z';
+    };
     clip.firstElementChild.setAttribute('d', box(rect) + box(gap));
   }
 
-  function layout(item, element, position, mode, color) {
+  function layout(item, element, position, mode, color, rotation=0) {
     // Use the pen for clearance, the font for wrapping. A fixed label on a
     // thick connector still needs enough space between its text and the ink.
     const pen = Number(item.style.getPropertyValue('--object-scale')) || 1;
@@ -111,7 +116,8 @@ window.NoteLineLabels = (() => {
     element.style.left = (x - rect.x) + 'px';
     element.style.top = (y - rect.y) + 'px';
     element.style.backgroundColor = mode === 'custom' && /^#[0-9a-f]{6}$/i.test(color) ? color : '';
-    const box = item.lineLabelBounds = { x: x - width / 2, y: y - height / 2, width, height };
+    element.style.transform=rotation?'translate(-50%, -50%) rotate('+rotation+'deg)':'';
+    const box = item.lineLabelBounds = { x: x - width / 2, y: y - height / 2, width, height, rotation };
     cutGap(item, rect, mode === 'transparent' ? null : box);
   }
 
@@ -119,7 +125,7 @@ window.NoteLineLabels = (() => {
     let label = item.querySelector('.line-label');
     if (!line.text || edit) {
       label?.remove();
-      if (edit) layout(item, edit.editor, edit.labelPosition, line.labelBackground, line.labelColor);
+      if (edit) layout(item, edit.editor, edit.labelPosition, line.labelBackground, line.labelColor, line.rotation);
       else {
         item.lineLabelBounds = null;
         cutGap(item, null, null);
@@ -134,13 +140,14 @@ window.NoteLineLabels = (() => {
     }
     label.style.fontSize = window.NoteTypography.size(line) + 'px';
     canvas.paintText(label, line);
-    layout(item, label, line.labelPosition, line.labelBackground, line.labelColor);
+    layout(item, label, line.labelPosition, line.labelBackground, line.labelColor, line.rotation);
   }
 
   function commit(line, position) {
     if (line.text.trim()) line.labelPosition = position ?? { fraction: .5 };
     else {
-      for (const key of ['text', 'richText', 'fontSize', 'textColor', 'labelPosition', 'labelBackground', 'labelColor']) delete line[key];
+      // Preserve the pen used when the line was drawn, even without a label.
+      for (const key of ['text', 'richText', 'fontSize', 'labelPosition', 'labelBackground', 'labelColor']) delete line[key];
     }
   }
 
@@ -179,7 +186,7 @@ window.NoteLineLabels = (() => {
       select.disabled = color.disabled = blocked;
       select.value = line.labelBackground ?? 'auto';
       color.hidden = select.value !== 'custom';
-      color.value = line.labelColor ?? '#ffffff';
+      color.value = line.labelColor ?? window.NoteDrawMemory.labelColor();
     };
   }
   return { project, paint, bounds, commit, addBackgroundControls };

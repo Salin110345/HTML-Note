@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src https://*.preview.notecanvas.app; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>画布笔记</title>
+  <link rel="icon" href="HtmlNotes.svg" type="image/svg+xml" sizes="any">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="file-ui.css">
   <link rel="stylesheet" href="panels.css">
@@ -69,6 +70,7 @@
   <script src="references.js" defer></script>
   <script src="asset-session.js" defer></script>
   <script src="ai-layers.js" defer></script>
+  <script src="local-collaboration.js" defer></script>
   <script src="time-track.js" defer></script>
   <script src="time-controls.js" defer></script>
   <script src="format-brush.js" defer></script>
@@ -90,23 +92,43 @@
   <script src="version-tree.js" defer></script>
   <script src="shortcuts.js" defer></script>
   <script src="rulers.js" defer></script>
+  <script src="rotation.js" defer></script>
+  <script src="layer-look.js" defer></script>
+  <script src="layout-grid.js" defer></script>
+  <script src="bar-grid.js" defer></script>
+  <script src="workspace-bar.js" defer></script>
+  <script src="canvas-navigation.js" defer></script>
+  <script src="save-status.js" defer></script>
   <script src="app.js" defer></script>
   <script src="save-paths.js" defer></script>
   <link rel="stylesheet" href="document-tools.css">
   <link rel="stylesheet" href="paged.css">
   <link rel="stylesheet" href="reading.css">
+  <link rel="stylesheet" href="rotation.css">
+  <link rel="stylesheet" href="layer-look.css">
+  <link rel="stylesheet" href="layout-grid.css">
+  <link rel="stylesheet" href="local-collaboration.css">
+  <link rel="stylesheet" href="canvas-navigation.css">
+  <link rel="stylesheet" href="save-status.css">
+  <link rel="stylesheet" href="workspace-bar.css">
+  <link rel="stylesheet" href="bar-grid.css">
 </head>
 <body>
   <header class="topbar">
-    <div id="topbar-scroll" class="topbar-scroll">
-      <div id="topbar-content" class="topbar-content">
-        <div class="app-identity"><span class="app-mark" aria-hidden="true"></span><strong>画布笔记</strong></div>
-        <div class="document-heading">
-          <span id="document-name">未命名笔记</span>
+    <div id="topbar-content" class="topbar-content">
+      <button id="workspace-home" type="button" title="首页" aria-label="首页"><span class="app-mark"></span></button>
+      <div class="workspace-tabs" id="workspace-tabs" role="tablist" aria-label="已打开的笔记">
+        <div class="document-heading workspace-tab current" role="tab" aria-selected="true">
           <span id="document-state" role="status"></span>
+          <span id="document-name">未命名笔记</span>
+          <button type="button" class="tab-close" title="关闭当前标签 (Ctrl+W)" aria-label="关闭当前标签">×</button>
         </div>
+      </div>
+      <div id="tab-split" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整标签区宽度" title="拖动分配标签和文件按钮的空间，双击恢复自动"></div>
+      <div id="topbar-scroll" class="topbar-scroll">
         <div class="document-actions" aria-label="文件操作">
-          <button id="new-note" type="button" title="新建笔记">新建</button>
+          <button id="new-note" type="button" title="新建笔记" aria-label="新建笔记">＋</button>
+          <button id="recent-files" type="button" title="最近打开的文件">最近打开</button>
           <button id="open-file" type="button" title="打开 HTML 文件">打开</button>
           <button id="toggle-file-directory" type="button" aria-controls="file-directory" aria-expanded="true">目录</button>
           <button id="show-note-folder" type="button" aria-label="打开所在文件夹" title="打开所在文件夹">
@@ -118,10 +140,24 @@
           <button id="toggle-timeline" type="button" aria-controls="timeline-panel" aria-expanded="false" title="显示或收起时间轴">时间轴</button>
           <button id="toggle-review" type="button" aria-controls="review-panel" aria-expanded="false" title="查找、核对或导出当前笔记的批注">批注管理</button>
           <button id="toggle-versions" type="button" aria-expanded="false" aria-controls="versions-panel" title="查看历史分支、预览差异和另存版本">操作记录</button>
+          <button id="local-collaboration" type="button" aria-pressed="false" title="接收本机文件中的同名 AI 图层">本地协作</button>
           <button id="shortcut-help" type="button" title="查看快捷键 (Ctrl+M)">快捷键</button>
           <button id="save-file" type="button" class="primary" title="保存 (Ctrl+S)">保存</button>
           <button id="open-settings" type="button" aria-haspopup="dialog">设置</button>
         </div>
+        <div class="home-actions">
+          <button type="button" data-home-action="folder">目录</button>
+          <button type="button" data-home-action="new" title="新建笔记">＋</button>
+          <button type="button" data-home-action="recent">最近打开</button>
+          <button type="button" data-home-action="open">打开</button>
+          <button type="button" data-home-action="settings">设置</button>
+        </div>
+      </div>
+      <div class="window-drag-space"></div>
+      <div class="window-commands" aria-label="窗口">
+        <button type="button" data-win="minimize" title="最小化" aria-label="最小化"><svg viewBox="0 0 16 16"><path d="M2 8.5H14"/></svg></button>
+        <button type="button" data-win="maximize" title="最大化" aria-label="最大化"><svg viewBox="0 0 16 16"><path d="M2.5 2.5H13.5V13.5H2.5Z"/></svg></button>
+        <button type="button" data-win="exit" title="关闭窗口" aria-label="关闭窗口"><svg viewBox="0 0 16 16"><path d="M2.5 2.5L13.5 13.5M13.5 2.5L2.5 13.5"/></svg></button>
       </div>
     </div>
     <div id="topbar-resize" class="topbar-resize" role="separator" tabindex="0" aria-orientation="horizontal"

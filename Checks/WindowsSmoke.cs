@@ -33,7 +33,7 @@ internal static class WindowsSmoke
         string scenario = args[0];
         string directory = args[1];
         var extensionCases = new Dictionary<string, string> {
-            { "versions", "Versions" }, { "scaling", "Scaling" }, { "scale-grid", "ScaleGrid" }, { "scale-focus", "ScaleFocus" },
+            { "rotation", "Rotation" }, { "versions", "Versions" }, { "scaling", "Scaling" }, { "scale-grid", "ScaleGrid" }, { "scale-focus", "ScaleFocus" },
             { "container-title", "ContainerTitle" }, { "selection-actions", "SelectionActions" },
             { "adaptive-line", "AdaptiveLine" },
             { "interaction", "Interaction" }, { "fill", "Fill" }, { "brush", "Brush" }, { "sheet15", "Sheet15" },

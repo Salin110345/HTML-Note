@@ -4,7 +4,8 @@
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const options = c.attachments.options, original = options.path;
   const red = '#ed1642', blue = '#1768ee', green = '#228b66', gold = '#fadf10';
-  const key = 'html-notes-drawing-paints-v2', oldKey = 'html-notes-drawing-paints-v1';
+  const key = 'html-notes-drawing-paints-v3:'+window.getDrawingTheme();
+  const oldKey = 'html-notes-drawing-paints-v2';
   const prior = [key,oldKey].map(k=>localStorage.getItem(k));
   const refresh = () => window.dispatchEvent(new StorageEvent('storage',{key}));
   let index = 0;
@@ -23,30 +24,14 @@
     c.setNote(emptyNote());
     const owner = 'old.html';
     options.path = () => owner;
-    const legacy = JSON.stringify({
-      rectangle:{owner,id:'pen',paint:{stroke:red,textColor:green}},
-      rectangleFill:{owner,id:'box',paint:{fill:blue,fillOpacity:.65}}
-    });
+    const legacy = JSON.stringify({rectangle:{owner,id:'prior',paint:{stroke:red,fill:blue}}});
     localStorage.setItem(oldKey,legacy);
     localStorage.removeItem(key);
     refresh();
-    check(next('rectangle').stroke===red && next('rectangle').fill===blue &&
-      next('rectangle').fillOpacity===.65 && next('hollowRectangle').textColor===green &&
-      !next('hollowRectangle').fill, 'v1 initial paints');
-    const fixture = {pages:[{layers:[{objects:[
-      {id:'box',stroke:gold,fill:blue,fillOpacity:.65},{id:'pen',stroke:red,textColor:green,noFill:true}
-    ]}]}]};
-    const track = {note:structuredClone(fixture),attachments:c.attachments};
-    track.note.pages[0].layers[0].objects[0].fill = gold;
-    track.note.pages[0].layers[0].objects[1].stroke = blue;
-    m.sync(track,fixture);
-    refresh();
-    check(next('rectangle').stroke===red && next('rectangle').fill===gold &&
-      next('hollowRectangle').stroke===blue && localStorage.getItem(oldKey)===legacy,
-      'v1 pen source isolation and v2 reload');
-    localStorage.removeItem(oldKey);
-    localStorage.removeItem(key);
-    refresh();
+    const fresh=next('rectangle'), outline=next('hollowRectangle');
+    check(fresh.fill && fresh.fill!==blue && fresh.stroke && fresh.stroke!==red && fresh.textColor &&
+      outline.noFill && outline.stroke && !outline.fill && localStorage.getItem(oldKey)===legacy,
+      'new pens should leave pre-theme history untouched');
     options.path = () => null;
     const first = place('rectangle');
     edit(first,{fill:green,stroke:red,fillOpacity:.4,text:'示例',fontSize:38,strokeWidth:8});
@@ -57,7 +42,8 @@
       sample.fillOpacity === .4 && sample.richText?.defaults?.highlight === gold,'missing rectangle paint');
     check(!sample.text && !sample.fontSize && !sample.strokeWidth && sample.x === 190,'copied unrelated fields');
     const h = next('hollowRectangle');
-    check(h.noFill && !h.stroke && !h.textColor && !h.fill && !h.richText,'ordinary leaked to hollow');
+    check(h.noFill && h.stroke===outline.stroke && h.textColor===outline.textColor && !h.fill && !h.richText,
+      'ordinary leaked to hollow');
     check(next('roundedRectangle').stroke !== red && next('diamond').fill !== green,'separate shape tools');
     const rich = window.NoteRichText;
     const partial = (id,key,value,from=0,to=1) => c.editState(()=>{
@@ -83,7 +69,7 @@
     edit(second,{stroke:green,fill:blue,fillOpacity:0});
     edit(first,{stroke:blue,fill:gold});
     check(next('rectangle').fill === blue && next('rectangle').fillOpacity === 0 &&
-      !next('hollowRectangle').stroke,'older edit stole defaults');
+      next('hollowRectangle').stroke===outline.stroke,'older edit stole defaults');
     c.history();
     c.history();
     check(next('rectangle').fill === green && next('rectangle').stroke === red,'paint undo');

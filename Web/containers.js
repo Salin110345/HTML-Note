@@ -65,7 +65,17 @@ window.NoteContainers = class NoteContainers {
   visibleObjects() {
     const objects = [];
     this.walk(this.canvas.page, (layer) => objects.push(...layer.objects.filter(o => this.canvas.timeline.visible(o))));
-    return objects;
+    // A line stored outside a sheet must disappear with its attached contents.
+    // Keep loose ends and ordinary page links independent of sheet visibility.
+    const visible = new Set(objects.map(o => o.id));
+    let nested;
+    return objects.filter(o => {
+      if (!geometry.isLine(o)) return true;
+      const a = o.start.objectId, b = o.end.objectId;
+      if ((!a || visible.has(a)) && (!b || visible.has(b))) return true;
+      nested ??= new Set(this.allLayers().filter(l => this.parent(l)).flatMap(l => l.objects.map(v => v.id)));
+      return !nested.has(a) && !nested.has(b);
+    });
   }
 
   activeHost() {
@@ -84,7 +94,7 @@ window.NoteContainers = class NoteContainers {
     this.activeId = host?.id ?? null;
     while (this.parent(layer)) {
       const owner = this.parent(layer);
-      if (!this.canvas.timeline.interactive) owner.container.expanded = true;
+      if (!this.canvas.timeline.interactive && !this.canvas.navigation?.temporary(owner)) owner.container.expanded = true;
       owner.container.activeLayerId = layer.id;
       layer = this.canvas.ownerLayer(owner);
     }
@@ -155,6 +165,11 @@ window.NoteContainers = class NoteContainers {
   initialize(host) {
     const layer = this.layer(1);
     host.container = { expanded: true, layers: [layer], activeLayerId: layer.id, ...this.initialRect(host) };
+    if(host.rotation){
+      const box=host.container,p=geometry.worldPoint(host,geometry.center(box));
+      box.x=p.x-box.width/2;box.y=p.y-box.height/2;
+      box.dx=box.x-host.x;box.dy=box.y-host.y;box.rotation=host.rotation;
+    }
     this.parents.set(layer, host);
     this.activate(layer);
     return layer;
@@ -164,6 +179,7 @@ window.NoteContainers = class NoteContainers {
     const canvas = this.canvas;
     if (host?.container && canvas.timeline.linking) return canvas.timeline.tools.openForPicking(host, expanded);
     if (host?.container && canvas.timeline.setExpanded(host, expanded)) return;
+    if (host?.container && !expanded && canvas.navigation?.dismiss(host)) return;
     if (!host?.container || host.container.expanded === expanded || !canvas.requireEditableLayer(canvas.ownerLayer(host))) return;
     canvas.closeTextEditor();
     canvas.editState(() => {
@@ -202,7 +218,7 @@ window.NoteContainers = class NoteContainers {
     if (host.reference && !host.container) return;
     if (!host.container) context.append(action('容器', '将此框设为容器', () => this.mount(host)));
     else {
-      context.append(action(host.container.expanded ? '收起' : '展开', '展开 (Shift+A) 或收起 (Shift+F) 容器',
+      context.append(action(this.canvas.timeline.expanded(host) ? '收起' : '展开', '展开 (Shift+A) 或收起 (Shift+F) 容器',
         () => this.setExpanded(host, !this.canvas.timeline.expanded(host))));
       if (host.reference?.mode !== 'direct') context.append(
         action('解除容器', '保留原框，将内部对象移回所在图层', () => this.dissolve(host)));
@@ -213,7 +229,7 @@ window.NoteContainers = class NoteContainers {
   insert(host, items, position) {
     const canvas = this.canvas;
     const layer = this.current(host);
-    if (!layer || !host.container.expanded || !canvas.requireEditableLayer(layer)) return false;
+    if (!layer || !canvas.timeline.expanded(host) || !canvas.requireEditableLayer(layer)) return false;
     const objects = Array.isArray(items) ? items : [items];
     if (!objects.length || !this.accepts(layer, objects)) return false;
     canvas.closeTextEditor();
@@ -225,7 +241,7 @@ window.NoteContainers = class NoteContainers {
     const layer = this.current(host);
     const sheet = host.container;
     const below = this.bounds(host)?.bottom;
-    const place = position ?? { x: sheet.x + 18, y: below == null ? sheet.y + 24 : below + 24 };
+    const place = position ?? geometry.worldPoint(sheet,{ x: sheet.x + 18, y: below == null ? sheet.y + 24 : below + 24 });
     this.shift(objects, place.x - Math.min(...objects.map(i => i.x)), place.y - Math.min(...objects.map(i => i.y)));
     layer.objects.push(...objects);
     this.activate(layer);
@@ -291,8 +307,9 @@ window.NoteContainers = class NoteContainers {
     this.walk(this.canvas.page, () => {}, (host) => {
       if (excluded.has(host.id)) return;
       const sheet = host.container;
-      if (point.x >= sheet.x && point.x <= sheet.x + sheet.width &&
-          point.y >= sheet.y && point.y <= sheet.y + sheet.height) result = host;
+      const hit=geometry.localPoint(sheet,point);
+      if (hit.x >= sheet.x && hit.x <= sheet.x + sheet.width &&
+          hit.y >= sheet.y && hit.y <= sheet.y + sheet.height) result = host;
     });
     return result;
   }
@@ -342,7 +359,7 @@ window.NoteContainers = class NoteContainers {
       }
       layer.objects.push(...objects);
       group.activeLayerId = layer.id;
-      if (page === canvas.page && group.expanded) {
+      if (page === canvas.page && canvas.timeline.expanded(host)) {
         this.activate(layer, page);
         canvas.selection = new Set(objects.map((object) => object.id));
       }
@@ -378,7 +395,7 @@ window.NoteContainers = class NoteContainers {
     if (drag.fixed) return drag.origin;
     if (drag.border) {
       const a = drag.border;
-      const b = this.objectBounds(drag.objects, 0);
+      const b = this.objectBounds(drag.objects, 0,drag.origin?.container);
       if (!b || (b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top)) return drag.origin;
     }
     return this.at(point, drag.excluded);
@@ -471,14 +488,20 @@ window.NoteContainers = class NoteContainers {
       if(axis==='y')dx=0;
       if (event.ctrlKey && canvas.rulers?.sheetSnap) ({dx,dy}=canvas.rulers.sheetSnap(pointer,dx,dy));
     }
+    if(edge&&host.container.rotation){
+      const d=geometry.rotatePoint({x:dx,y:dy},{x:0,y:0},-host.container.rotation);
+      dx=d.x;dy=d.y;
+    }
     if (edge === 'divider') {
-      if (!pointer.moved && Math.abs(event.clientY-pointer.y) < 2) return;
+      if (!pointer.moved && Math.abs(dy)*zoom < 2) return;
       pointer.moved = true;
       const sheet = host.container;
       const height = Math.max(Math.min(8,initial.title),initial.title+dy);
       if (height === initial.title && initial.fixed == null) delete sheet.titleHeight;
       else sheet.titleHeight = height;
-      sheet.dy = initial.dy + (height-initial.title);
+      const shift=geometry.rotatePoint({x:0,y:height-initial.title},{x:0,y:0},sheet.rotation);
+      sheet.dx=initial.dx+shift.x;
+      sheet.dy=initial.dy+shift.y;
     } else if (edge) {
       if (!dx && !dy && !pointer.moved) return;
       pointer.moved = true;
@@ -492,7 +515,7 @@ window.NoteContainers = class NoteContainers {
         top = Math.min(bottom - Math.max(minH,body),content?.top ?? Infinity);
       }
       if (edge.includes('s')) bottom = Math.max(bottom + dy, top + minH, content?.bottom ?? -Infinity);
-      this.setRect(host, left, top, right, bottom);
+      this.setRect(host, left, top, right, bottom,initial);
     } else {
       host.container.dx = initial.dx + dx;
       host.container.dy = initial.dy + dy;
@@ -517,7 +540,7 @@ window.NoteContainers = class NoteContainers {
         const owner = canvas.getObject(end.objectId);
         if (!owner) continue;
         byId.set(owner.id, owner);
-        ends.push([owner.x,owner.y,owner.width,owner.height,owner.type]);
+        ends.push([owner.x,owner.y,owner.width,owner.height,owner.type,owner.rotation]);
       }
       key = JSON.stringify([item,ends]);
       const cached = this.hiddenBounds.get(item);
@@ -535,7 +558,7 @@ window.NoteContainers = class NoteContainers {
         if (arrow.getAttribute('d')) boxes.push(arrow.getBBox());
         const label = window.NoteLineLabels.bounds(element);
         if (label) boxes.push(label);
-      } else boxes.push({ x:item.x, y:item.y, width:item.width, height:Math.max(item.height,element.offsetHeight) });
+      } else boxes.push({ x:item.x, y:item.y, width:item.width,rotation:item.rotation, height:Math.max(item.height,element.offsetHeight) });
       if (key) this.hiddenBounds.set(item, { key, boxes });
       return boxes;
     } finally {
@@ -543,24 +566,44 @@ window.NoteContainers = class NoteContainers {
     }
   }
 
-  objectBounds(objects, padding) {
+  objectBounds(objects, padding, frame=null) {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     const include = (box) => {
       if (!box || !Number.isFinite(box.x + box.y + box.width + box.height)) return;
+      if (box.rotation||frame?.rotation) box=geometry.rotatedRect(box,frame);
       left = Math.min(left, box.x);
       top = Math.min(top, box.y);
       right = Math.max(right, box.x + box.width);
       bottom = Math.max(bottom, box.y + box.height);
     };
     for (const item of objects) {
-      this.measuredBoxes(item).forEach(include);
+      if (frame?.rotation && geometry.isLine(item)) {
+        // Project path points before measuring to avoid double inflation of rotated bounds.
+        const world=geometry.linePoints(item,id=>this.canvas.getObject(id));
+        const take=p=>{const q=geometry.localPoint(frame,p);
+          left=Math.min(left,q.x);right=Math.max(right,q.x);
+          top=Math.min(top,q.y);bottom=Math.max(bottom,q.y)};
+        for(const seg of geometry.lineSegments(item,world)){
+          const [a,b,c]=seg;take(a);take(b);
+          if(c)for(const axis of ['x','y']){
+            const [u,v,w]=[a,b,c].map(q=>geometry.localPoint(frame,q)[axis]);
+            const t=(u-w)/(u+v-2*w);
+            if(t>0&&t<1)take(geometry.at(seg,t));
+          }
+        }
+        for(const head of geometry.arrowheads(item,world))head.forEach(take);
+        const el=this.canvas.items.get(item.id);
+        const label=el&&window.NoteLineLabels.bounds(el);
+        if(label)include({...label,rotation:item.rotation});
+      } else this.measuredBoxes(item).forEach(include);
       if (padding && (item.reference || item.attachment)) {
         const box = geometry.isLine(item) ? geometry.lineBounds(geometry.linePoints(item,id => this.canvas.getObject(id))) : item;
         const inset = geometry.frameInset(item);
         // Binding tags are four CJK characters in 12 px type, right-aligned
         // to the top stroke. A tag can be wider than a very narrow rectangle.
         const scale = item.displayScale || 1;
-        include({ x:box.x + box.width * (1-inset) - 50*scale, y:box.y + box.height * inset - 15*scale, width:50*scale, height:15*scale });
+        const c=geometry.worldPoint(box,{x:box.x+box.width*(1-inset)-25*scale,y:box.y+box.height*inset-7.5*scale});
+        include({x:c.x-25*scale,y:c.y-7.5*scale,width:50*scale,height:15*scale,rotation:box.rotation});
       }
     }
     return left < Infinity ? { left:left-padding, top:top-padding, right:right+padding, bottom:bottom+padding } : null;
@@ -569,7 +612,7 @@ window.NoteContainers = class NoteContainers {
   bounds(host, padding = 6 * (host.container.displayScale || 1), automatic = false) {
     const links = this.canvas.comments?.links;
     const members = host.container.layers.flatMap(layer => layer.objects);
-    return this.objectBounds(links ? members.filter(item => links.includeInLayout(item, automatic)) : members, padding);
+    return this.objectBounds(links ? members.filter(item => links.includeInLayout(item, automatic)) : members, padding,host.container);
   }
 
   rebaseComments(layer, dx, dy) {
@@ -581,7 +624,12 @@ window.NoteContainers = class NoteContainers {
     }
   }
 
-  setRect(host, left, top, right, bottom) {
+  setRect(host, left, top, right, bottom, base=host.container) {
+    if(host.container.rotation){
+      const p=geometry.rotatePoint({x:(left+right)/2,y:(top+bottom)/2},geometry.center(base),host.container.rotation);
+      const w=right-left,h=bottom-top;
+      left=p.x-w/2;top=p.y-h/2;right=left+w;bottom=top+h;
+    }
     for (const layer of host.container.layers)
       this.rebaseComments(layer, host.container.x - left, host.container.y - top);
     Object.assign(host.container, { x: left, y: top, dx: left - host.x, dy: top - host.y,
@@ -603,6 +651,12 @@ window.NoteContainers = class NoteContainers {
         box.right=Math.max(box.right,c.x+c.width+7+side.offsetWidth*k+pad);
         box.bottom=Math.max(box.bottom,c.y+side.offsetHeight*k+pad);
       }
+      if(c.rotation||host.container.rotation){
+        const width=box.right-box.left,height=box.bottom-box.top;
+        const p=geometry.worldPoint(c,{x:box.left+width/2,y:box.top+height/2});
+        const q=geometry.rotatedRect({x:p.x-width/2,y:p.y-height/2,width,height,rotation:c.rotation},host.container);
+        Object.assign(box,{left:q.x,top:q.y,right:q.x+q.width,bottom:q.y+q.height});
+      }
       if (!result) result=box;
       else for (const key of Object.keys(box)) result[key]=
         (key==='left'||key==='top'?Math.min:Math.max)(result[key],box[key]);
@@ -612,7 +666,7 @@ window.NoteContainers = class NoteContainers {
 
   fit(host) {
     const canvas = this.canvas;
-    if (!host?.container?.expanded || !canvas.requireEditableLayer(canvas.ownerLayer(host))) return;
+    if (!host?.container || !canvas.timeline.expanded(host) || !canvas.requireEditableLayer(canvas.ownerLayer(host))) return;
     canvas.closeTextEditor();
     const c = host.container;
     const bounds = this.fitBounds(host);
@@ -636,7 +690,7 @@ window.NoteContainers = class NoteContainers {
     if (!drag.fixed && drag.origin !== target) {
       objects = host === target ? objects.concat(drag.objects) : objects.filter(item => !drag.selected.has(item));
     }
-    const bounds = this.objectBounds(objects,6);
+    const bounds = this.objectBounds(objects,6,c);
     if (!bounds) return;
     const x = Math.min(0,bounds.left-c.x), y = Math.min(0,bounds.top-c.y);
     const width = Math.max(c.width,bounds.right-c.x)-x;
@@ -785,7 +839,8 @@ window.NoteContainers = class NoteContainers {
     label.title = main ? '拖动以调整同一图层中展开框的顺序' : '每个容器最多可有三个图层';
     const add = action('＋', '新增容器图层', () => canvas.createLayer(page, [], sheet.activeLayerId), 'small-action');
     add.disabled = inherited.hidden || inherited.locked || sheet.layers.length >= 3;
-    heading.append(label, add);
+    heading.append(label);
+    if (!main) heading.append(add);
     const remove = action('−', '删除当前容器图层 (Shift+D)', () => {
       canvas.selectLayer(this.current(host), page);
       canvas.clearLayer(true);
@@ -804,7 +859,7 @@ window.NoteContainers = class NoteContainers {
       select.addEventListener('dblclick', () => canvas.rename(select, layer, inherited));
       const controls = canvas.layerStateButtons(layer, inherited);
       if (inherited.locked) controls.forEach((control) => { control.disabled = true; });
-      row.append(select, ...controls);
+      row.append(canvas.layerLook.label(select, layer, page), ...controls);
       this.sortable(row, layer, host, 'layer', inherited.locked || layer.locked);
       group.append(row);
     }
@@ -853,7 +908,10 @@ window.NoteContainers = class NoteContainers {
     const from = { x: host.x + host.width / 2, y: host.y + host.height / 2 };
     const dx = c.x + c.width / 2 - from.x, dy = c.y + c.height / 2 - from.y;
     const length = Math.hypot(dx, dy);
-    const edge = (box, scale) => Math.min(Math.abs(box.width / (dx || 1e-9)), Math.abs(box.height / (dy || 1e-9))) * scale;
+    const edge = (box, scale) => {
+      const v=geometry.rotatePoint({x:dx,y:dy},{x:0,y:0},-box.rotation);
+      return Math.min(Math.abs(box.width/(v.x||1e-9)),Math.abs(box.height/(v.y||1e-9)))*scale;
+    };
     const start = edge(host, .47), end = 1 - edge(c, .5);
     line.hidden = end <= start;
     if (line.hidden) return;
@@ -897,6 +955,47 @@ window.NoteContainers = class NoteContainers {
     }
   }
 
+  // A bridge may pass an unrelated sheet on its way to the endpoint. Keep
+  // that sheet in front of both the ink and the hit target, even if rotated.
+  clipBridge(element, bridge) {
+    const sheets = bridge.sheets = new Set();
+    for (const end of element.lineEnds) {
+      for (let h = this.parent(this.canvas.ownerLayer(end)); h; h = this.parent(this.canvas.ownerLayer(h))) sheets.add(h);
+    }
+    if (sheets.size === this.windows.size) return;
+    const r = element.firstElementChild.viewBox.baseVal;
+    const label = element.lineLabelBounds && geometry.rotatedRect(element.lineLabelBounds);
+    const margin = 16 + (label ? Math.max(label.width, label.height, r.x-label.x, r.y-label.y,
+      label.x+label.width-r.x-r.width, label.y+label.height-r.y-r.height) : 0);
+    const outside = `M${-margin} ${-margin}h${r.width+2*margin}v${r.height+2*margin}H${-margin}Z`;
+    // Intersect the complements separately. A single even-odd path would
+    // reveal the line again wherever two unrelated sheets overlap.
+    let previous;
+    for (const { host, frame } of this.windows.values()) {
+      const z = +frame.style.zIndex;
+      if (sheets.has(host) || z < bridge.base || z > +element.style.zIndex) continue;
+      const c = host.container, box = geometry.rotatedRect(c);
+      if (box.x > r.x+r.width+margin || box.x+box.width < r.x-margin ||
+          box.y > r.y+r.height+margin || box.y+box.height < r.y-margin) continue;
+      const hole = 'M' + [[0,0],[1,0],[1,1],[0,1]].map(([u,v]) => {
+        const p = geometry.worldPoint(c, { x:c.x+c.width*u, y:c.y+c.height*v });
+        return (p.x-r.x)+' '+(p.y-r.y);
+      }).join('L') + 'Z';
+      if (!previous) {
+        // Keep these definitions separate from the editable label's gap.
+        const defs = element.sheetClips = svgNode('svg', { 'aria-hidden':'true' });
+        defs.style.cssText = 'width:0;height:0';
+        element.append(defs);
+      }
+      const clip = svgNode('clipPath', { id:'sheet-clip-' + crypto.randomUUID() });
+      if (previous) clip.setAttribute('clip-path', previous);
+      clip.append(svgNode('path', { d:outside+hole, 'clip-rule':'evenodd' }));
+      element.sheetClips.append(clip);
+      previous = 'url(#'+clip.id+')';
+    }
+    if (previous) element.style.clipPath = previous;
+  }
+
   paint() {
     const canvas = this.canvas;
     this.showTitleReset();
@@ -905,8 +1004,10 @@ window.NoteContainers = class NoteContainers {
     let z = 0;
     const visible = new Set();
     const sheetLevels = new Map();
+    const pending = new Map();
+    this.bridges = new Map();
     let topLevel;
-    const adjust = !canvas.timeline.interactive && canvas.pointer?.type !== 'objects' && !this.transferring;
+    const adjust = !canvas.navigation?.preview && !canvas.timeline.interactive && !['objects','rotation'].includes(canvas.pointer?.type) && !this.transferring;
     const obstacles = [];
     this.walk(canvas.page, (layer) => {
       for (const item of layer.objects) {
@@ -915,8 +1016,7 @@ window.NoteContainers = class NoteContainers {
         if (!geometry.isLine(item)) obstacles.push(item);
         let level = ++z;
         // A center connector to a container can run across the host's open
-        // sheet. Keep the external link behind that sheet. Internal links
-        // and links to actual sheet contents retain their own layer order.
+        // sheet. Keep the external link behind that sheet.
         if (sheetLevels.size && geometry.isLine(item) && canvas.page.layers.includes(layer)) {
           for (const end of [item.start,item.end]) {
             if (end.anchor !== 8 || !sheetLevels.has(end.objectId)) continue;
@@ -926,6 +1026,21 @@ window.NoteContainers = class NoteContainers {
           }
         }
         element.style.zIndex = level;
+        // Defer only lines with a real endpoint in a sheet yet to be drawn.
+        // Use the existing DOM node for the stroke, tips, label and hit target.
+        if (geometry.isLine(item)) {
+          if (element.sheetClips) {
+            element.sheetClips.remove();
+            element.sheetClips = null;
+            element.style.clipPath = '';
+          }
+          for (const end of element.lineEnds) {
+            const owner = this.parent(canvas.ownerLayer(end));
+            if (!owner || visible.has(owner.id)) continue;
+            if (!pending.has(owner)) pending.set(owner, new Set());
+            pending.get(owner).add(element);
+          }
+        }
         if (geometry.isFrame(item)) this.showToggle(element, item);
       }
     }, (host) => {
@@ -937,13 +1052,21 @@ window.NoteContainers = class NoteContainers {
         view?.frame.remove();
         view = this.createWindow(host);
       }
-      if (adjust) this.ensureBounds(host);
+      if (adjust && !canvas.navigation?.temporary(host)) this.ensureBounds(host);
       this.preview(view,drag,target);
       const { line, frame, side, title, fit, reference, collapse } = view;
       line.style.zIndex = ++z;
       sheetLevels.set(host.id,z);
       frame.style.zIndex = ++z;
+      // The last endpoint sheet sets the minimum level, below its children.
+      for (const element of pending.get(host) ?? []) {
+        if (!this.bridges.has(element)) this.bridges.set(element, { base: +element.style.zIndex });
+        this.bridges.get(element).frame = frame;
+        element.style.zIndex = ++z;
+      }
+      view.contentLevel = z;
       canvas.place(frame, c);
+      window.NoteRotation?.setAngle(frame,c);
       this.link(view);
       title.textContent = this.name(host);
       const editable = !canvas.timeline.interactive && canvas.canEditObject(host);
@@ -954,7 +1077,7 @@ window.NoteContainers = class NoteContainers {
       view.header.paint();
       const titleHeight = NoteContainerTitle.height(c);
       obstacles.push({x:c.x, y:c.y-titleHeight,height:c.height+titleHeight});
-      const signature = JSON.stringify([editable, ...c.layers.map((layer) => [layer.id, layer.name, !canvas.timeline.layerVisible(layer), layer.locked])]);
+      const signature = JSON.stringify([editable, ...c.layers.map((layer) => [layer.id, layer.name, !canvas.timeline.layerVisible(layer), layer.locked, layer.opacity])]);
       if (view.signature !== signature) {
         view.signature = signature;
         side.replaceChildren();
@@ -969,6 +1092,7 @@ window.NoteContainers = class NoteContainers {
       this.windows.delete(id);
     }
     for (const view of this.windows.values()) view.header.avoidOverlap(obstacles);
+    for (const [element, bridge] of this.bridges) this.clipBridge(element, bridge);
     this.highlight();
     for (const heading of canvas.pageList.querySelectorAll('[data-sheet-id] > .container-heading > span')) {
       const view = this.windows.get(heading.parentElement.parentElement.dataset.sheetId);

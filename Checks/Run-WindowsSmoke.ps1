@@ -62,7 +62,7 @@ $scenarios += 'draw-input'
 $scenarios += 'reference-tabs'
 $scenarios += @('review','python-inline')
 foreach ($pair in @{
-    'versions'='Versions'; 'scaling'='Scaling'; 'scale-grid'='ScaleGrid'; 'scale-focus'='ScaleFocus'
+    'rotation'='Rotation'; 'versions'='Versions'; 'scaling'='Scaling'; 'scale-grid'='ScaleGrid'; 'scale-focus'='ScaleFocus'
     'container-title'='ContainerTitle'; 'selection-actions'='SelectionActions'
     'adaptive-line'='AdaptiveLine'
     'interaction'='Interaction'; 'fill'='Fill'; 'brush'='Brush'; 'sheet15'='Sheet15'

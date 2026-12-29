@@ -1,7 +1,7 @@
 .workspace { flex-direction: column; overflow: hidden; }
 .workspace-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .dock-strip { display: flex; flex-direction: column; flex: none; min-height: 0; min-width: 0; }
-.dock-strip:not(:has(> .dock-panel:not([hidden]))) { display: none; }
+.dock-strip:not(:has(> .dock-panel:not([hidden]), > #toggle-layers:not([hidden]))) { display: none; }
 .dock-top, .dock-bottom { max-height: 43%; overflow: auto; }
 .dock-left, .dock-right { max-width: 42%; overflow: auto; }
 .dock-left { align-items: flex-start; }
@@ -44,6 +44,26 @@
 .panel-heading, .layers-heading.panel-heading { display: flex; align-items: center; justify-content: flex-start; gap: 7px; padding: 0 2px 6px; flex: none; }
 .panel-heading h2 { margin: 0; font-size: var(--ui-small-size); font-weight: 600; }
 .layers-heading #page-name { margin-left: auto; }
+.layers-heading #collapse-layers { order: 1; flex: none; min-width: 24px; padding: 1px 4px; }
+.layers-heading .selected-layer-count { flex-shrink: 1; }
+#toggle-layers {
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  flex: none;
+  align-self: flex-start;
+  font-size: var(--ui-small-size);
+  line-height: 1.3;
+  padding: 3px 9px;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+:is(.dock-left,.dock-right):has(> .dock-panel:not([hidden])) > #toggle-layers { align-self: stretch; }
+:is(.dock-left,.dock-right):not(:has(> .dock-panel:not([hidden]))) > #toggle-layers,
+.dock-floating > #toggle-layers { writing-mode: vertical-rl; padding: 9px 3px; }
+.dock-floating > #toggle-layers { position: absolute; bottom: auto; left: 0; }
+.dock-floating > #toggle-layers[data-edge="right"] { left: auto; right: 0; }
 .panel-grip {
   position: relative;
   width: 23px;
@@ -73,7 +93,7 @@
 .dock-panel.layers[data-orientation="horizontal"] .layer-list > * { min-width: 155px; flex: none; }
 .tools-panel[data-orientation="horizontal"] { flex-direction: row; align-items: flex-start; gap: 9px; }
 .tools-panel[data-orientation="horizontal"] .tools-heading { padding-right: 9px; border-right: 1px solid var(--divider-color); }
-.tools-panel[data-orientation="horizontal"] .tools-content { display: flex; align-items: flex-start; gap: 10px; max-height: 100%; }
+.tools-panel[data-orientation="horizontal"] .tools-content { display: flex; align-items: flex-start; align-self: stretch; gap: 10px; max-height: 100%; }
 .tools-panel[data-orientation="vertical"] .tools-content { display: flex; flex-direction: column; gap: 8px; }
 .tools-panel .tools-content { min-width: 0; }
 

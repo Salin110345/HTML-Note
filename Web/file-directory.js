@@ -142,6 +142,9 @@ window.NoteLibrary=(()=>{
       for(const [id,title] of [['disk','磁盘目录'],['virtual','虚拟目录']]){
         const button=btn(title,null,()=>this.switchMode(id),'lib-mode-btn');
         button.dataset.mode=id;
+        button.title=id==='disk'?'磁盘目录 · 按实际文件夹浏览。移除目录入口会保留原文件。':
+          '虚拟目录 · 只整理笔记入口。拖动、复制和分类不会移动磁盘文件。';
+        button.setAttribute('aria-description',button.title);
         button.ondragenter=()=>{if(id!==this.mode)this.switchMode(id)};
         mode.append(button);
       }
@@ -212,6 +215,8 @@ window.NoteLibrary=(()=>{
       if(remember)save('mode',mode);
       for(const b of this.sidebar.querySelectorAll('.lib-mode-btn'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
       this.navSearch.value=this.queries[mode]||'';
+      this.navSearch.placeholder=mode==='disk'?'搜索磁盘目录':'搜索虚拟目录';
+      this.navSearch.setAttribute('aria-label',this.navSearch.placeholder);
       this.nav.hidden=mode==='disk';this.disk.hidden=this.diskPath.hidden=mode!=='disk';
       if(this.bottom)this.bottom.hidden=mode==='disk';
       this.navtools.hidden=this.home&&mode==='virtual';
@@ -691,7 +696,7 @@ window.NoteLibrary=(()=>{
       }
       if(target==='@loose'&&!same&&!copy&&ids.some(id=>this.model.all.get(id)?.folders?.length)&&
         !await modal('移到未分类',{detail:'将所选笔记从所有虚拟分类中移除。可以撤销，不改变磁盘文件。',ok:'移除分类'}))return false;
-      const label=edge&&same?'已调整顺序':target==='@star'?'已收藏':copy?'已复制入口':'已移动入口';
+      const label=edge&&same?'已调整顺序':target==='@star'?'已收藏':copy?'已复制入口，原文件位置不变':'已移动入口，原文件位置不变';
       return this.mutate(label,m=>{
         if(name)target=m.create(name);
         m.transfer(ids,origin,target,copy,edge,this.sortFor(target),origins);
@@ -751,7 +756,7 @@ window.NoteLibrary=(()=>{
         add(on?'收藏':'取消收藏',()=>this.star(ids,on));
         add('添加到分类…',()=>this.categorize(ids,origin,true));
       }
-      add('移动到分类…',()=>this.categorize(ids,origin,false));
+      add('移动入口到分类…',()=>this.categorize(ids,origin,false));
       add('剪切入口　Ctrl+X',()=>this.copy(true));
       add('复制入口　Ctrl+C',()=>this.copy(false));
       add('全选文件',()=>this.selectAllFiles(row?.closest('.lib-list,.lib-nav')));

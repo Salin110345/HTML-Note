@@ -211,6 +211,8 @@ window.NoteTimeline = class NoteTimeline {
     this.change(()=>{
       this.linking=null;
       const t=this.active, pos=t.nodes.findIndex(n=>ids.includes(n.id));
+      const points=[...document.querySelectorAll('.tt-node[data-node]')].filter(item=>ids.includes(item.dataset.node));
+      this.c.confettiAt(points,true);
       t.nodes=t.nodes.filter(n=>!ids.includes(n.id));this.normalizeGroups();
       this.selected=[];this.linking=null;
       if(ids.includes(this.currentId))this.currentId=t.nodes[pos]?.id||t.nodes.at(-1)?.id||t.initial.id;
@@ -350,23 +352,43 @@ window.NoteTimeline = class NoteTimeline {
       }
     });
   }
+  transferScope(toNode){
+    const n=this.current,opts=this.options,c=this.c;
+    if(!n)return null;
+    const links=opts.scope==='links'?new Set(n.links||[]):null;
+    const candidates=opts.scope==='selected'?this.selectedLayers():c.containers.allLayers();
+    const layers=[],objects=[];
+    let locked=0,affected=0;
+    for(const l of candidates){
+      const items=links?l.objects.filter(o=>links.has(o.id)):l.objects;
+      if(links&&!items.length)continue;
+      const include=c.containers.parent(l)?opts.children:opts.layers;
+      const targets=items.filter(o=>opts.objects||(opts.expanded&&o.container));
+      if(!include&&!targets.length)continue;
+      if(!toNode&&c.layerIsLocked(l)){locked++;continue}
+      affected++;
+      if(include)layers.push(l);
+      objects.push(...targets);
+    }
+    const range={selected:'已选图层',page:'整个图层组',links:'仅关联组件'}[opts.scope];
+    const info=[range,affected+' 层 '+objects.length+' 个组件',locked&&('跳过 '+locked+' 个锁定层'),
+      opts.position&&'含位置',opts.zoom&&'含缩放',toNode&&(opts.cascade?'向后传递':'仅当前节点')].filter(Boolean).join(' · ');
+    return {layers,objects,info};
+  }
   transfer(toNode){
-    const n=this.current, opts=this.options, state=this.resolve(), c=this.c;
-    if(!n)return;
-    const layers=opts.scope==='selected'?this.selectedLayers():c.containers.allLayers().filter(l=>
-      opts.scope!=='links'||l.objects.some(o=>n.links.includes(o.id)));
-    const objects=layers.flatMap(l=>l.objects).filter(o=>opts.scope!=='links'||n.links.includes(o.id));
+    const n=this.current,opts=this.options,c=this.c;
+    if(!n||this.recording)return;
+    const {layers,objects,info}=this.transferScope(toNode);
+    if(!layers.length&&!objects.length&&!opts.position&&!opts.zoom)return this.tell('当前范围没有可写入的内容');
+    const state=this.resolve();
     const shownView=this.view&&{...this.view};
-    let count=0;
     const apply=target=>{
       const v=c.pageViewport(!toNode && (opts.position || opts.zoom));
       for(const l of layers){
-        if(c.containers.parent(l)?!opts.children:!opts.layers)continue;
         if(toNode)target.layers[l.id]={visible:!l.hidden};
-        else if(!c.layerIsLocked(l))l.hidden=!(state.layers[l.id]?.visible??!l.hidden);
+        else l.hidden=!(state.layers[l.id]?.visible??!l.hidden);
       }
       for(const o of objects){
-        if(!toNode&&c.layerIsLocked(c.ownerLayer(o)))continue;
         if(opts.objects){
           if(toNode)(target.objects[o.id]??={}).visible=!o.hidden;
           else o.hidden=!(state.objects[o.id]?.visible??!o.hidden);
@@ -375,7 +397,6 @@ window.NoteTimeline = class NoteTimeline {
           if(toNode)(target.objects[o.id]??={}).expanded=!!o.container.expanded;
           else o.container.expanded=state.objects[o.id]?.expanded??o.container.expanded;
         }
-        count++;
       }
       for(const key of ['x','y','zoom'])if(key==='zoom'?opts.zoom:opts.position){
         if(toNode)(target.viewport??={})[key]=v[key];
@@ -387,7 +408,7 @@ window.NoteTimeline = class NoteTimeline {
     else{
       this.cancelTransient();c.editState(()=>apply(n));
     }
-    this.tell((toNode?'已写入节点':'已应用到笔记')+' · '+count+' 个组件');
+    this.tell((toNode?'已写入节点':'已应用到笔记')+' · '+info);
   }
   project(follow){
     const c=this.c, cur=this.current;

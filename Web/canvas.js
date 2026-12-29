@@ -57,6 +57,8 @@ window.NoteCanvas = class NoteCanvas {
     this.toolRow = 0;
     this.toolColumns = geometry.types.map(() => 0);
     this.space = false;
+    // Observe chords before the editor, timeline or drag controls consume them.
+    this.bindModeKeys();
 
     const { canvas, zoomIn, zoomOut, zoomDefault, layerList } = elements;
     this.context = node('div', 'object-actions');
@@ -269,11 +271,11 @@ window.NoteCanvas = class NoteCanvas {
     this.render();
   }
 
-  editState(mutate,paintTargets=null) {
+  editState(mutate,paintTargets=null,operation=null) {
     if (!this.note) return;
     const previous = structuredClone(this.note);
     mutate();
-    this.record(previous);
+    this.record(previous,operation);
     if (paintTargets) {
       // On outside press keep the actual button, resize handle or layer row
       // under the pointer alive until the browser dispatches its click.
@@ -346,7 +348,11 @@ window.NoteCanvas = class NoteCanvas {
   buildTools() {
     const modeControls = document.getElementById('mode-controls');
     const toolGrid = document.getElementById('tool-grid');
-    const modes = [['normal', '选择', '选择模式 (T)，框选后用 Tab 向下切层，Ctrl+A 选中框内各层组件'], ['draw', '绘画', '绘画模式 (V)'], ['delete', '删除', '删除模式 (E)'], ['comment','批注','批注 (B)，选中文字后按 Ctrl+Alt+M']];
+    const modes = [
+      ['normal', '选择', '选择模式 (T)，框选后按 Tab 向下切层，Ctrl+A 选中框内各层组件'],
+      ['draw', '绘画', 'V 或单按 Shift 进入绘画，再按任一键返回选择。R 切换图形与线条'],
+      ['comment', '批注', 'B 或 Shift+Tab 为选中文字添加批注，未选文字时切换批注模式。退出后返回选择']
+    ];
     this.modeButtons = modes.map(([key, label, title]) => {
       const item = action(label, title, () => key==='comment' ? this.comments.start() : this.setMode(key, false), 'mode-button');
       if (key==='comment') item.addEventListener('pointerdown',e=>e.preventDefault());
@@ -378,10 +384,14 @@ window.NoteCanvas = class NoteCanvas {
     this.modeHint?.paint();
   }
 
-  setMode(mode, toggle) {
+  setMode(mode, toggle, drawingRow = 0) {
+    if (!this.modeButtons.some(([key]) => key === mode)) return;
     this.closeTextEditor();
     this.cancelGesture();
     this.mode = toggle && this.mode === mode ? 'normal' : mode;
+    // Enter through the logical shapes group unless a tool was explicitly chosen.
+    // Each group's remembered column stays independent of the displayed row order.
+    if (this.mode === 'draw') this.toolRow = drawingRow;
     this.manualLine = null;
     this.updateTools();
     this.renderWorld();
@@ -389,14 +399,14 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   chooseTool(row, column) {
-    this.toolRow = row;
     this.toolColumns[row] = column;
-    this.setMode('draw', false);
+    this.setMode('draw', false, row);
   }
 
   changeTool(delta) {
     const tools = geometry.types[this.toolRow].tools;
-    const column = Math.min(tools.length - 1, Math.max(0, this.toolColumns[this.toolRow] + delta));
+    const column = this.layoutGrid?.nextTool(this.toolRow,this.toolColumns[this.toolRow],delta)
+      ?? Math.min(tools.length - 1, Math.max(0, this.toolColumns[this.toolRow] + delta));
     if (column !== this.toolColumns[this.toolRow]) this.chooseTool(this.toolRow, column);
   }
 
@@ -422,7 +432,7 @@ window.NoteCanvas = class NoteCanvas {
     if (!page) return;
 
     const title = node('div', 'page-list-heading');
-    title.append(node('span', null, '图层组'), this.containerListToggle, action('＋', '新建图层组', () => this.createPage(), 'small-action'));
+    title.append(node('span', null, '图层组'), this.containerListToggle, this.layerLook.newButton());
     this.pageList.append(title);
     for (const entry of this.note.pages) {
       if (typeof entry.expanded !== 'boolean') entry.expanded = entry === page;
@@ -435,7 +445,7 @@ window.NoteCanvas = class NoteCanvas {
       expander.setAttribute('aria-expanded', String(entry.expanded));
       const select = action(entry.name, `选中「${entry.name}」的全部普通图层`, () => this.selectPage(entry), 'page-select');
       select.addEventListener('dblclick', () => this.rename(select, entry));
-      row.append(expander, select, ...this.layerStateButtons(entry, null), action('↗', '将此图层组另存为', () => {
+      row.append(this.layerLook.label(select, entry, null, expander), ...this.layerStateButtons(entry, null), action('↗', '将此图层组另存为', () => {
         window.dispatchEvent(new CustomEvent('note-layer-export', { detail: { pageId: entry.id } }));
       }, 'small-action export-page'));
       folder.append(row);
@@ -452,12 +462,6 @@ window.NoteCanvas = class NoteCanvas {
 
   renderChildLayers(page) {
     const children = node('div', 'layer-folder-children');
-    const layerHeading = node('div', 'page-list-heading layers-list-heading');
-    const add = action('＋', '新建图层 (Q)', () => this.createLayer(page, [], page.activeLayerId), 'small-action');
-    add.disabled = Boolean(page.locked);
-    layerHeading.append(add);
-    this.aiLayers?.heading(layerHeading, page);
-    children.append(layerHeading);
     for (const layer of [...page.layers].reverse()) {
       if (this.listContainerLayers.checked) this.containers.appendGroups(children, layer, page);
       const row = node('div', 'layer-tree-row');
@@ -467,7 +471,7 @@ window.NoteCanvas = class NoteCanvas {
       const icon = node('span', 'layer-icon');
       icon.setAttribute('aria-hidden', 'true');
       select.append(icon, node('span', 'layer-name', layer.name));
-      row.append(select, ...this.layerStateButtons(layer, page));
+      row.append(this.layerLook.label(select, layer, page), ...this.layerStateButtons(layer, page));
       select.addEventListener('dblclick', () => this.rename(select, layer, page));
       this.bindLayerRow(row, page, layer);
       children.append(row);
@@ -525,6 +529,7 @@ window.NoteCanvas = class NoteCanvas {
     const count = this.layerPanel.querySelector('.selected-layer-count');
     count.hidden = ids.size < 2;
     count.textContent = ids.size > 1 ? '已选 ' + ids.size + ' 层' : '';
+    this.navigation?.refresh();
   }
 
   extendLayerSelection(layer, page, event) {
@@ -958,6 +963,9 @@ window.NoteCanvas = class NoteCanvas {
     this.closeTextEditor();
     this.cancelGesture();
     this.editState(() => {
+      const removedLayers=layer?layers:this.containers.allLayers(page);
+      const targets=removedLayers.flatMap(l=>l.objects.map(o=>this.items.get(o.id))).filter(item=>item?.isConnected&&!item.hidden);
+      if(page===this.page)this.confettiAt(targets);
       if (layer) {
         this.detachLayerLinks(this.crossingLayerLinks(page, layers));
         const sheet = this.containers.parent(layer)?.container;
@@ -995,6 +1003,7 @@ window.NoteCanvas = class NoteCanvas {
       ['copy', '复制' + suffix, true, () => this.copyLayerItem(page, layer)],
       ['paste', '粘贴', this.canPasteLayerItem(page, layer), () => this.pasteLayerItem(page, layer)],
       ['delete', '删除' + suffix, removable, () => this.deleteLayerItem(page, layer)],
+      ['opacity-brush', '取样透明度', true, () => this.layerLook.pickLayer(layer ?? page)],
       ['select-objects', '选中层内组件', true, () => {
         if (!layer) this.selectPage(page);
         else if (layers.length === 1) this.selectLayer(layer, page);
@@ -1409,17 +1418,21 @@ window.NoteCanvas = class NoteCanvas {
         item = this.createObjectNode(object);
         this.items.set(object.id, item);
       }
-      if (world.children[index] !== item) world.insertBefore(item, world.children[index] ?? null);
+      if (this.layerLook?.surfaces.size) {
+        if (!item.isConnected) world.append(item);
+      } else if (world.children[index] !== item) world.insertBefore(item, world.children[index] ?? null);
       item.classList.toggle('locked-object', !editableIds.has(object.id));
       this.paint(item, object, byId);
       this.timeline.decorate(item, object);
     });
     this.containers.paint();
+    this.layerLook?.paint(objects);
     this.timeline.cleanupViews();
     this.ranges?.paint();
     tip.hidden = objects.length > 0 || Boolean(this.edit) || this.mode !== 'normal' || !this.canEditLayer(this.layer, this.page);
     this.renderContext();
     this.renderHandles();
+    this.navigation?.refresh();
   }
 
   createObjectNode(object) {
@@ -1444,6 +1457,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   paint(item, object, byId) {
+    if(object.type!=='timelineView'&&!geometry.isLine(object))window.NoteRotation?.setAngle(item,object);
     item.classList.toggle('cm-bubble', Boolean(object.commentId));
     const scale = object.displayScale || 1;
     item.style.setProperty('--object-scale', scale);
@@ -1511,7 +1525,7 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   paintText(element, object) {
-    if (object.richText && richText.supports(object)) {
+    if ((object.richText || richText.hasFormula?.(object.text)) && richText.supports(object)) {
       const previous = element.richSource;
       const fontSize = typography.size(object);
       if (previous && previous.rich === object.richText && previous.text === object.text &&
@@ -1596,10 +1610,6 @@ window.NoteCanvas = class NoteCanvas {
         event.target.closest('button, .anchor-marker, .object-actions, .canvas-footer')) return;
     const object = this.targetObject(event.target);
     if (object && !this.canEditObject(object)) return this.requireEditableLayer(this.ownerLayer(object));
-    if (this.mode === 'delete') {
-      if (object) this.deleteSelection(object, true);
-      return;
-    }
     if (object) {
       if (object.type === 'timelineView') return this.timeline.ui.open(object.timelineId);
       if (object.attachment && this.mode === 'draw' && !this.attachments?.isEditableText?.(object)) return;
@@ -1698,13 +1708,15 @@ window.NoteCanvas = class NoteCanvas {
     return layers.filter(layer => this.canEditLayer(layer, this.page)).flatMap(layer => layer.objects).filter((object) => {
       if (!this.timeline.visible(object) || !geometry.insideMarquee(object, rect, find)) return false;
       if (geometry.isLine(object)) {
+        if (!this.items.has(object.id)) return false;
         const label = window.NoteLineLabels.bounds(this.items.get(object.id));
         return !label || geometry.insideMarquee(label, rect, find);
       }
       // A text box can grow past its stored minimum height as text wraps.
       if (object.type !== 'text') return true;
-      const height = this.items.get(object.id)?.getBoundingClientRect().height / this.viewport.zoom;
-      return !height || object.y + height <= rect.y + rect.height + 1e-7;
+      const element = this.items.get(object.id);
+      const height = element && parseFloat(getComputedStyle(element).height);
+      return !height || height<=object.height || geometry.insideMarquee({...object,height},rect,find);
     }).map((object) => object.id);
   }
 
@@ -1713,6 +1725,8 @@ window.NoteCanvas = class NoteCanvas {
     const screen = this.screen(worldRect);
     const zoom = this.viewport.zoom;
     const hits = new Set(this.marqueeHits(worldRect, pointer.layers));
+    pointer.hits = hits;
+    this.navigation?.selectionStatus();
     this.place(this.marquee, { ...screen, width: worldRect.width * zoom, height: worldRect.height * zoom });
     this.marquee.hidden = false;
     for (const [id, item] of this.items) item.classList.toggle('marquee-hit', hits.has(id));
@@ -1810,7 +1824,7 @@ window.NoteCanvas = class NoteCanvas {
       this.context.append(action('成组', '组合选中对象 (Ctrl+G)', () => this.groupSelection(false)));
       if (objects.some((item) => item.groupId)) this.context.append(action('解组', '解散选中对象组', () => this.groupSelection(true)));
     }
-    this.context.append(action('删除', '删除选中对象', () => this.deleteSelection(object, this.mode === 'delete'), 'danger-action'));
+    this.context.append(action('删除', '删除选中对象', () => this.deleteSelection(object), 'danger-action'));
     this.positionContext();
   }
 
@@ -1880,6 +1894,15 @@ window.NoteCanvas = class NoteCanvas {
   removeObjects(ids, allPages = false) {
     if (!this.canRemoveObjects(ids,allPages)) return false;
     const {objects,removed,layers} = this.removalPlan(ids,allPages);
+    // Cut, delete, clear-layer and annotation commands converge here. Only
+    // active, visible items should emit particles, never clipboard-only actions.
+    const targets=[];
+    for(const id of removed){
+      const compact=this.comments?.records.get(id)?.bubble;
+      const item=compact?.isConnected ? compact : this.items.get(id);
+      if(item?.isConnected&&!item.hidden)targets.push(item);
+    }
+    this.confettiAt(targets);
     this.comments?.shapes.beforeRemoval(removed);
     const byId = new Map(objects.map((object) => [object.id, object]));
     for (const line of objects.filter(geometry.isLine)) {
@@ -1896,12 +1919,10 @@ window.NoteCanvas = class NoteCanvas {
     return true;
   }
 
-  deleteSelection(target, animation) {
+  deleteSelection(target) {
     if (!this.canEditObject(target)) return;
     if (!this.selection.has(target.id)) this.selectObject(target, false);
     if (!this.canModifySelectedGroups() || !this.canRemoveObjects(this.selection)) return;
-    const item = this.items.get(target.id);
-    if (animation && item) this.playConfetti(item.getBoundingClientRect());
     this.editState(() => this.removeObjects(this.selection));
   }
 
@@ -1931,7 +1952,6 @@ window.NoteCanvas = class NoteCanvas {
     this.handles.replaceChildren();
     if (this.attachments?.inline) return;
     if (this.timeline.interactive) return;
-    if (this.mode === 'delete') return;
     if (this.selection.size > 1) return this.scaling.groupFrame();
     if (this.selection.size !== 1) return;
     const [id] = this.selection;
@@ -1967,9 +1987,10 @@ window.NoteCanvas = class NoteCanvas {
         handle.addEventListener('contextmenu', event => this.lineEdit.remove(event,line,index));
       }
       if (box && name === 'middle') {
-        const top = this.screen(box), zoom = this.viewport.zoom;
-        if (point.x >= top.x - 6 && point.x <= top.x + box.width * zoom + 6 &&
-            point.y >= top.y - 6 && point.y <= top.y + box.height * zoom + 6) {
+        const extent=box.rotation?geometry.rotatedRect(box):box;
+        const top = this.screen(extent), zoom = this.viewport.zoom;
+        if (point.x >= top.x - 6 && point.x <= top.x + extent.width * zoom + 6 &&
+            point.y >= top.y - 6 && point.y <= top.y + extent.height * zoom + 6) {
           // A midpoint handle must not cover the text it is paired with.
           handle.dataset.offsetY = String(point.y - top.y + 9);
           point.y = top.y - 9;
@@ -1982,7 +2003,7 @@ window.NoteCanvas = class NoteCanvas {
       this.handles.append(handle);
     }
     if (box) {
-      const point = this.screen({ x: box.x + box.width, y: box.y });
+      const point = this.screen(geometry.worldPoint(box,{ x: box.x + box.width, y: box.y }));
       const handle = action('', '移动标注，靠近连线时自动贴合', () => {}, 'line-label-handle');
       handle.dataset.point = 'label';
       handle.dataset.lineId = id;
@@ -2034,8 +2055,13 @@ window.NoteCanvas = class NoteCanvas {
     editor.spellcheck = false;
     editor.style.setProperty('--object-scale', object.displayScale || 1);
     if (!rich) editor.value = object.text ?? '';
-    if (!shape) this.place(editor, object, false);
+    if (!shape) {this.place(editor, object, false);window.NoteRotation?.setAngle(editor,object)}
     editor.style.color = object.textColor ?? '#203332';
+    // The dark preset uses a mid-tone paper and dark ink for free text and
+    // line labels. Edit against that paper, not the darker controls.
+    if (line || !shape) {
+      editor.style.setProperty(line ? '--canvas-chrome-background' : '--input-background','var(--canvas-background)');
+    }
     this.elements.tip.hidden = true;
     this.edit = { editor, object, layer, existing, shape, line };
     if (line) {
@@ -2236,12 +2262,68 @@ window.NoteCanvas = class NoteCanvas {
   // A rich editor can keep a live range while a toolbar button has focus.
   // A cut can also replace its target DOM node before the event reaches us.
   editingText(event) {
-    return Boolean(this.inLibrary(event) || this.edit || this.attachments?.inline || isInput(event.target) ||
+    return Boolean(this.inLibrary(event) || this.edit || this.attachments?.inline || isInput(event.target) || event.target?.closest?.('.canvas-find') ||
       event.composedPath?.().some(isInput));
   }
 
+  canvasKeyAvailable(event) {
+    return this.page && !this.versions?.preview && !event.defaultPrevented &&
+      !event.isComposing && event.keyCode !== 229 && !this.editingText(event) &&
+      !this.comments?.draft && !document.querySelector('dialog[open],iframe.html-active');
+  }
+
+  bindModeKeys() {
+    // A Shift press is only a possible tap. Keep normal modifiers live for
+    // the whole gesture and never toggle on the release of a consumed chord.
+    let tap = null;
+    const pointers = new Set();
+    const held = new Set();
+    const cancel = () => { tap = null; };
+    const reset = () => { cancel(); pointers.clear(); held.clear(); };
+    const idle = e => !e.ctrlKey && !e.altKey && !e.metaKey && !pointers.size &&
+      !this.pointer && !this.comments?.drag && !this.layerDrag && !this.space &&
+      !this.timeline?.interactive && this.canvasKeyAvailable(e);
+    const toggle = mode => {
+      if (mode === 'draw') this.setMode('draw', true);
+      else if (this.mode === 'comment') this.comments.cancelMode();
+      else this.comments.start();
+    };
+    window.addEventListener('pointerdown', e => { cancel(); pointers.add(e.pointerId); }, true);
+    for (const type of ['pointerup', 'pointercancel']) {
+      window.addEventListener(type, e => { cancel(); pointers.delete(e.pointerId); }, true);
+    }
+    for (const type of ['wheel', 'click', 'dblclick', 'contextmenu', 'compositionstart', 'focusin', 'dragstart']) {
+      window.addEventListener(type, cancel, {capture:true, passive:true});
+    }
+    window.addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', reset);
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Shift') {
+        if (!e.repeat) tap = !tap && !held.size && idle(e) ? {page:this.page, mode:this.mode, code:e.code, down:e} : null;
+        return;
+      }
+      cancel();
+      if (e.code) held.add(e.code);
+      const key = e.key.toLowerCase();
+      const comment = e.shiftKey ? key === 'tab' : key === 'b';
+      const draw = !e.shiftKey && key === 'v';
+      if ((!comment && !draw) || !idle(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) toggle(comment ? 'comment' : 'draw');
+    }, true);
+    window.addEventListener('keyup', e => {
+      held.delete(e.code);
+      const start = tap;
+      cancel();
+      if (!start || start.down.defaultPrevented || e.key !== 'Shift' || e.shiftKey ||
+          e.code !== start.code || this.page !== start.page || this.mode !== start.mode || !idle(e)) return;
+      toggle('draw');
+    }, true);
+  }
+
   onKey(event) {
-    if (this.versions?.preview || event.defaultPrevented || event.isComposing || !this.page || this.editingText(event) || document.querySelector('dialog[open]')) return;
+    if (!this.canvasKeyAvailable(event)) return;
     const key = event.key.toLowerCase();
     if (key === 'shift' || key === 'control') {
       this.updateGestureModifier(event);
@@ -2270,12 +2352,17 @@ window.NoteCanvas = class NoteCanvas {
       event.preventDefault();
       return;
     }
-    if (key==='delete' || key==='backspace') {
+    // Keep D local to the component selection. A global Delete event could
+    // instead remove a layer, a guide or an entry in the file directory.
+    const componentDelete = key === 'd' && !event.shiftKey;
+    if (componentDelete || key === 'delete' || key === 'backspace') {
       if (event.repeat || this.pointer || this.timeline.interactive) return;
-      const target = this.selectedObjects().find(o => key === 'delete' || o.commentId);
+      if (componentDelete && (this.comments?.drag || this.layerDrag || this.rulers?.drag ||
+          this.rulers?.selected.size || this.timeline.focused)) return;
+      const target = this.selectedObjects().find(o => key !== 'backspace' || o.commentId);
       if (target) {
         event.preventDefault();
-        this.deleteSelection(target, false);
+        this.deleteSelection(target);
       }
       return;
     }
@@ -2294,11 +2381,6 @@ window.NoteCanvas = class NoteCanvas {
       if (!this.pointer && !event.repeat) this.ranges?.shiftLayer(key==='w'?1:-1);
       return;
     }
-    if (key === 'b') {
-      event.preventDefault();
-      if (!this.pointer && !event.repeat) this.comments?.start();
-      return;
-    }
     if (key === 't' && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat && !this.pointer) this.setMode('normal', false);
@@ -2309,16 +2391,27 @@ window.NoteCanvas = class NoteCanvas {
       this.setSpace(true);
       return;
     }
-    if (event.repeat && 'veqd1'.includes(key)) return;
+    if (event.repeat && 'rqd1'.includes(key)) return;
     switch (key) {
-      case 'v': this.setMode('draw', true); break;
-      case 'e': this.setMode('delete', true); break;
+      case 'r': {
+        if (event.shiftKey || this.mode !== 'draw' || this.pointer) return;
+        const row = this.toolRow === 0 ? 1 : 0;
+        this.chooseTool(row, this.toolColumns[row]);
+        break;
+      }
       case 'a': this.zoomBy(1.2); break;
       case 'f': this.zoomBy(1 / 1.2); break;
-      case 'w': this.varyRowOrLayer(-1); break;
-      case 's': this.varyRowOrLayer(1); break;
+      case 'w':
+      case 's':
+        if (this.pointer || this.comments?.drag || this.layerDrag) return;
+        this.changeLayer(key === 'w' ? 1 : -1);
+        break;
+      case 'g': if (!event.shiftKey && !event.repeat && !this.pointer) this.layerLook.toggleLayerVisibility(); break;
       case 'q': this.createLayer(); break;
-      case 'd': this.clearLayer(event.shiftKey); break;
+      case 'd':
+        if (!event.shiftKey || this.pointer || this.comments?.drag || this.layerDrag) return;
+        this.clearLayer(true);
+        break;
       case '1': this.mergeLayer(); break;
       case 'escape':
         this.ranges?.clear();
@@ -2331,31 +2424,25 @@ window.NoteCanvas = class NoteCanvas {
     event.preventDefault();
   }
 
-  varyRowOrLayer(delta) {
-    if (this.mode === 'draw') {
-      const row = Math.min(geometry.types.length - 1, Math.max(0, this.toolRow + delta));
-      if (row !== this.toolRow) this.chooseTool(row, this.toolColumns[row]);
-    } else {
-      this.changeLayer(-delta);
-    }
-  }
-
   setSpace(value) {
     this.space = value;
     this.elements.canvas.classList.toggle('pan-ready', value);
+    this.navigation?.hint();
     if (!value && this.pointer?.type === 'pan') this.finishPointer();
   }
 
   readGestureModifiers(pointer, event) {
+    const changed = pointer.ctrl !== event.ctrlKey || pointer.shift !== event.shiftKey;
     pointer.ctrl = event.ctrlKey;
     pointer.shift = event.shiftKey;
     if (!pointer.shift) pointer.axis = null;
+    if (changed) this.navigation?.hint();
   }
 
   updateGestureModifier(event) {
     const pointer = this.pointer;
     if (!pointer || (event.key !== 'Shift' && event.key !== 'Control')) return;
-    if (pointer.type === 'objects' || (pointer.type==='container' && !pointer.edge && pointer.clientX!=null) || (pointer.moved && (pointer.type === 'draw' || pointer.type === 'resize'))) {
+    if (pointer.type === 'objects' || (pointer.type==='container' && !pointer.edge && pointer.clientX!=null) || (pointer.moved && (pointer.type === 'draw' || pointer.type === 'resize'||pointer.type==='rotation'))) {
       this.movePointer({ pointerId: pointer.id, clientX: pointer.clientX, clientY: pointer.clientY,
         ctrlKey: event.ctrlKey, shiftKey: event.shiftKey });
     }
@@ -2458,7 +2545,6 @@ window.NoteCanvas = class NoteCanvas {
     if (this.ranges?.start(event)) return;
     if (this.scaling.start(event)) return;
     if (this.containers.start(event)) return;
-    if (this.mode === 'delete') return;
     const handle = event.target.closest('.connector-point, .line-label-handle');
     const line = handle && this.getObject(handle.dataset.lineId);
     if (line && this.canEditObject(line)) {
@@ -2588,6 +2674,7 @@ window.NoteCanvas = class NoteCanvas {
     pointer.clientX = event.clientX;
     pointer.clientY = event.clientY;
     this.readGestureModifiers(pointer, event);
+    if (pointer.type === 'rotation') return this.rotation.drag(pointer,event);
     if (pointer.type === 'scale') return this.scaling.drag(pointer, event);
     if (pointer.type === 'container') {
       this.containers.move(pointer, event);
@@ -2649,6 +2736,10 @@ window.NoteCanvas = class NoteCanvas {
 
   updateObjectGesture(pointer, dx, dy) {
     const zoom = this.viewport.zoom;
+    if(pointer.type==='resize'&&pointer.object.rotation){
+      const local=geometry.rotatePoint({x:dx,y:dy},{x:0,y:0},-pointer.object.rotation);
+      dx=local.x;dy=local.y;
+    }
     const axis = pointer.type === 'resize' && pointer.edge.length === 1
       ? (/[ew]/.test(pointer.edge) ? 'x' : 'y') : this.gestureAxis(pointer, dx, dy);
     let deltaX = axis === 'y' ? 0 : dx / zoom;
@@ -2679,9 +2770,18 @@ window.NoteCanvas = class NoteCanvas {
   }
 
   resizeObject({ edge, bounds, object, ctrl }, dx, dy, axis) {
+    if(object.rotation)Object.assign(object,bounds);
     const right = bounds.x + bounds.width;
     const bottom = bounds.y + bounds.height;
-    if (ctrl) {
+    if (ctrl&&object.rotation) {
+      const old={...bounds,rotation:object.rotation};
+      const start={x:edge.includes('w')?bounds.x:edge.includes('e')?right:bounds.x+bounds.width/2,
+        y:edge.includes('n')?bounds.y:edge.includes('s')?bottom:bounds.y+bounds.height/2};
+      const dest=geometry.worldPoint(old,{x:start.x+dx,y:start.y+dy});
+      const snapped=geometry.localPoint(old,this.snapBackground(dest,{}));
+      if(axis!=='y')dx=snapped.x-start.x;
+      if(axis!=='x')dy=snapped.y-start.y;
+    } else if (ctrl) {
       const west = edge.includes('w');
       const north = edge.includes('n');
       const origin = { x: west ? bounds.x : right, y: north ? bounds.y : bottom };
@@ -2708,6 +2808,10 @@ window.NoteCanvas = class NoteCanvas {
       object.height = Math.max((object.folded ? 44 : 110) * scale, object.height);
       if (edge.includes('w')) object.x = right - object.width;
       if (edge.includes('n')) object.y = bottom - object.height;
+    }
+    if(object.rotation){
+      const p=geometry.rotatePoint(geometry.center(object),geometry.center(bounds),object.rotation);
+      object.x=p.x-object.width/2;object.y=p.y-object.height/2;
     }
     this.renderWorld();
   }
@@ -2744,6 +2848,7 @@ window.NoteCanvas = class NoteCanvas {
     const { canvas } = this.elements;
     canvas.classList.remove('panning', 'dragging-objects');
     if (!pointer.remoteFrame && canvas.hasPointerCapture(pointer.id)) canvas.releasePointerCapture(pointer.id);
+    if (pointer.type === 'rotation') return this.rotation.finish(pointer,event,cancelled);
     if (pointer.type === 'scale') return this.scaling.finish(pointer, event, cancelled);
     if (!cancelled && pointer.type === 'objects' && !pointer.layer && !pointer.range && event && this.timeline.dropOnTrack(pointer,event)) return;
     if (cancelled) {
@@ -2965,7 +3070,7 @@ window.NoteCanvas = class NoteCanvas {
     }
     if (!objects.length) {
       const text = { id: newId(), type: 'text', ...position, width: 245, height: 42, text: '',
-        fontSize: window.getDefaultTextFontSize() };
+        textColor: NoteDrawMemory.apply('text', {}).textColor, fontSize: window.getDefaultTextFontSize() };
       const doc = richText.load(text);
       const fragment = window.NoteRichClipboard.read(event.clipboardData, doc.base);
       if (!fragment) return;
@@ -3058,7 +3163,7 @@ window.NoteCanvas = class NoteCanvas {
     }
     if (!objects.length) {
       objects = [{ id: newId(), type: 'text', ...position, width: 245, height: 42, text: plain,
-        fontSize: window.getDefaultTextFontSize() }];
+        textColor: NoteDrawMemory.apply('text', {}).textColor, fontSize: window.getDefaultTextFontSize() }];
     }
     const nested = this.containers.layersOf(objects);
     for (const layer of nested) {
@@ -3177,23 +3282,42 @@ window.NoteCanvas = class NoteCanvas {
     setTimeout(() => flash.remove(), 590);
   }
 
-  playConfetti(rect) {
-    const canvas = this.elements.canvas.getBoundingClientRect();
+  confettiAt(items, outsideCanvas = false) {
+    const prefs=window.getMotionSettings?.();
+    if(!items.length||prefs?.confetti===false||prefs?.confettiStrength===0)return;
+    const area=outsideCanvas ? {left:0,top:0,right:innerWidth,bottom:innerHeight} : this.elements.canvas.getBoundingClientRect();
+    const targets=[];
+    // Read all bounds together before adding particles to avoid forcing layout per item.
+    for(const item of items){
+      const rect=item.getBoundingClientRect();
+      const left=Math.max(area.left,rect.left),top=Math.max(area.top,rect.top);
+      const right=Math.min(area.right,rect.right),bottom=Math.min(area.bottom,rect.bottom);
+      if(right>left&&bottom>top)targets.push({left,top,width:right-left,height:bottom-top});
+    }
+    for(const rect of targets)this.playConfetti(rect,targets.length,outsideCanvas,area);
+  }
+
+  playConfetti(rect, total=1, outsideCanvas=false, area=this.elements.canvas.getBoundingClientRect()) {
+    const prefs=window.getMotionSettings?.();
+    const strength=(prefs?.confettiStrength??50)/50;
+    if(prefs?.confetti===false||strength===0)return;
+    const count=Math.max(1,Math.round(Math.min(22*strength,240*strength/total)));
     const burst = node('span', 'confetti-burst');
-    burst.style.left = `${rect.left - canvas.left + rect.width / 2}px`;
-    burst.style.top = `${rect.top - canvas.top + rect.height / 2}px`;
+    if(outsideCanvas)burst.classList.add('external-burst');
+    burst.style.left = `${rect.left - area.left + rect.width / 2}px`;
+    burst.style.top = `${rect.top - area.top + rect.height / 2}px`;
     const colors = ['#f29b43', '#d95657', '#f5cb57', '#2a9c82', '#5eaade', '#a77ed8'];
-    for (let i = 0; i < 22; i += 1) {
+    for (let i = 0; i < count; i += 1) {
       const particle = node('i', i % 3 === 0 ? 'confetti-ribbon' : 'confetti-piece');
-      const angle = i / 22 * Math.PI * 2;
-      const distance = 30 + Math.random() * 67;
+      const angle = (i+Math.random()*.5) / count * Math.PI * 2;
+      const distance = (30 + Math.random() * 67) * Math.sqrt(strength);
       particle.style.setProperty('--burst-x', `${Math.cos(angle) * distance}px`);
       particle.style.setProperty('--burst-y', `${Math.sin(angle) * distance}px`);
       particle.style.setProperty('--burst-turn', `${150 + Math.random() * 470}deg`);
       particle.style.background = colors[i % colors.length];
       burst.append(particle);
     }
-    this.effects.append(burst);
+    (outsideCanvas?document.body:this.effects).append(burst);
     setTimeout(() => burst.remove(), 700);
   }
 };

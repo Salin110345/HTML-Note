@@ -327,17 +327,35 @@ window.CommentText = class CommentText {
     this.hot?.classList.add('cm-hot-frame');
   }
 
+  // Convert the pointer as well as the selection. With a quarter turn,
+  // horizontal pointer movement can be vertical motion through the document.
+  localClient(frame,e) {
+    if(!frame)return e;
+    const c=this.cm.canvas;
+    const p=c.point(e.clientX,e.clientY),q=geometry.localPoint(frame,p),zoom=c.viewport.zoom;
+    return {clientX:e.clientX+(q.x-p.x)*zoom,clientY:e.clientY+(q.y-p.y)*zoom,
+      ctrlKey:e.ctrlKey,shiftKey:e.shiftKey};
+  }
+
   start(d,e) {
     Object.assign(d,{client:{x:e.clientX,y:e.clientY},hit:this.hit(e.clientX,e.clientY),
       markerGroup:document.createElement('div')});
     const h=d.hit;
     this.cm.overlay.append(d.markerGroup);
+    // Bare shapes can be pointer-transparent in comment mode. Resolve their
+    // local axes once at pointer-down for an unmodified region selection.
+    const origin=h?.object??this.cm.canvas.visibleObjects.findLast(o=>
+      o.rotation && !o.noFill && geometry.containsPoint(o,d.start));
+    d.freeFrame=this.cm.sourceFrame(origin);
     if(h){
       d.scrollX=h.scroll.scrollLeft;d.scrollY=h.scroll.scrollTop;
-      if(e.ctrlKey){
+      d.frame=this.cm.sourceFrame(h.object);
+      const local=this.localClient(d.frame,e);
+      d.client={x:local.clientX,y:local.clientY};
+      if(e.ctrlKey)this.cm.localLayout(h.object,()=>{
         const m=this.model(h.object,h.preview,h.page);
-        if(m)d.initial=this.offset(m,e.clientX,e.clientY);
-      }
+        if(m)d.initial=this.offset(m,local.clientX,local.clientY);
+      },d.frame);
     }
     this.update(d,e);
   }
@@ -371,16 +389,26 @@ window.CommentText = class CommentText {
     if(!d.moved)return;
     const point=c.point(e.clientX,e.clientY);
     if(!d.snap){
-      d.rect=geometry.drawBox('',d.start,point);
-      d.marker.hidden=false;c.place(d.marker,this.box(d.rect));
+      const frame=d.freeFrame;
+      if(frame && geometry.containsPoint(d.hit?.object??frame,point)){
+        const local=geometry.drawBox('',geometry.localPoint(frame,d.start),geometry.localPoint(frame,point));
+        d.rect=cm.project(frame,this.box(local));
+      }else d.rect=this.box(geometry.drawBox('',d.start,point));
+      d.marker.hidden=false;cm.placeMark(d.marker,d.rect);
       return;
     }
-    this.scroll(d,e);
     if(!h||!h.item.isConnected||d.snap==='file'&&!h.object.attachment){d.problem='请从需要批注的装载文件内开始拖动。';return;}
+    cm.localLayout(h.object,()=>this.snapLocal(d,this.localClient(d.frame,e)),d.frame);
+  }
+
+  snapLocal(d,e) {
+    const cm=this.cm,h=d.hit,point=cm.canvas.point(e.clientX,e.clientY);
+    this.scroll(d,e);
     const pane=h.scroll,world=cm.screenRect(pane);
     const scale=world.width/Math.max(1,pane.offsetWidth);
-    const start={x:d.start.x-(pane.scrollLeft-d.scrollX)*scale,
-      y:d.start.y-(pane.scrollTop-d.scrollY)*scale};
+    const origin=geometry.localPoint(d.frame,d.start);
+    const start={x:origin.x-(pane.scrollLeft-d.scrollX)*scale,
+      y:origin.y-(pane.scrollTop-d.scrollY)*scale};
     const rect={x:Math.min(start.x,point.x),y:Math.min(start.y,point.y),
       width:Math.abs(start.x-point.x),height:Math.abs(start.y-point.y)};
     if(d.snap==='file'){
@@ -392,7 +420,7 @@ window.CommentText = class CommentText {
       const visible=fileBox&&this.clip(fileBox,world);
       if(!visible){d.problem='请在文件内容内框选要批注的区域。';return;}
       d.result={object:h.object,rect:fileBox};
-      d.marker.hidden=false;c.place(d.marker,visible);
+      d.marker.hidden=false;cm.placeMark(d.marker,cm.project(d.frame,visible));
       return;
     }
     const m=this.model(h.object,h.preview,h.page);
@@ -434,7 +462,7 @@ window.CommentText = class CommentText {
     if(!visible.length)return;
     for(const r of visible){
       const mark=document.createElement('div');mark.className='cm-preview cm-text-preview';
-      c.place(mark,r);d.markerGroup.append(mark);
+      cm.placeMark(mark,cm.project(d.frame,r));d.markerGroup.append(mark);
     }
     let anchor=anchors[0];
     if(anchors.length>1)anchor={...anchor,quote:anchors.map(a=>a.quote).join('\n'),segments:anchors};

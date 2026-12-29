@@ -20,14 +20,16 @@ window.NoteVersions=(()=>{
             const {container, ...obj}=o;
             const name=short(o.attachment?.name||o.text)||role[o.type]||'组件';
             const label=o.commentId?'批注 '+name:name;
-            const box={x:o.x,y:o.y,width:o.width,height:o.height};
+            const box=o.rotation && !geometry.isLine(o) && geometry.rotatedRect
+              ?geometry.rotatedRect(o):{x:o.x,y:o.y,width:o.width,height:o.height};
             if(geometry.isLine(o)&&o.start&&o.end){
               Object.assign(box,{x:Math.min(o.start.x,o.end.x),y:Math.min(o.start.y,o.end.y),width:Math.abs(o.start.x-o.end.x),height:Math.abs(o.start.y-o.end.y)});
             }
             add('item/'+o.id,label,{...obj,owner:l.id},box,l.name);
             if(container){
               const {layers,activeLayerId,rulers,...bounds}=container;
-              add('frame/'+o.id,'展开框 '+name,bounds,container,l.name);
+              add('frame/'+o.id,'展开框 '+name,bounds,
+                container.rotation && geometry.rotatedRect ? geometry.rotatedRect(container) : container,l.name);
               visit(container,o.id,container);
             }
           }
@@ -48,13 +50,14 @@ window.NoteVersions=(()=>{
       let verb=!x?'创建':!y?'删除':from.expanded!==to.expanded?(to.expanded?'展开':'收起'):
         from.hidden!==to.hidden?(to.hidden?'隐藏':'显示'):from.locked!==to.locked?(to.locked?'锁定':'解锁'):
         from.name!==to.name?'重命名':from.owner!==to.owner?'移动到图层':
+        from.rotation!==to.rotation?'旋转':from.opacity!==to.opacity?'调整透明度':
         from.text!==to.text?'编辑文字':from.width!==to.width||from.height!==to.height?'调整大小':
         !same(from.attachment,to.attachment)?to.attachment?'装载文件':'解除装载':
         !same(from.comments,to.comments)?'编辑批注':!same(from.timelines,to.timelines)?'编辑时间轴':
         from.x!==to.x||from.y!==to.y||from.position!==to.position?'移动':
         from.fill!==to.fill||from.stroke!==to.stroke?'修改颜色':'修改';
       const at=y||x;
-      if(!at.box && (from?.hidden!==to?.hidden||from?.locked!==to?.locked)){
+      if(!at.box && (from?.hidden!==to?.hidden||from?.locked!==to?.locked||from?.opacity!==to?.opacity)){
         for(const [k,entry] of (y?b:a)){
           if(entry.box && entry.page===at.page && (entry.body.owner===at.body.id || key.endsWith('::page')))
             result.push({label:entry.label,place:entry.place,page:at.page,verb,kind:'change',after:entry.box});
@@ -96,6 +99,13 @@ window.NoteVersions=(()=>{
     for(const {text,left,right,...r} of data.rows){
       const base=sources.get(r.parent)||'';
       if(typeof r.id!=='string'||!Number.isSafeInteger(r.no)||graph.has(r.id)||(r.parent&&!graph.has(r.parent))||!Number.isSafeInteger(left)||left<0||!Number.isSafeInteger(right)||right<0||left+right>base.length||typeof text!=='string')throw Error('节点数据异常');
+      if(r.prune){
+        if(!Array.isArray(r.prune)||r.prune.some(id=>typeof id!=='string'||id===r.id))
+          throw Error('删除记录异常');
+        // A cut refers only to older, non-initial rows. Stale ids may
+        // remain after a protected branch outlives another branch.
+        r.prune=[...new Set(r.prune.filter(id=>graph.get(id)?.no>0))];
+      }
       sum+=left+right+text.length;
       if(sum>320000000)throw Error('历史记录过大');
       const body=base.slice(0,left)+text+(right?base.slice(-right):'');
@@ -120,7 +130,7 @@ window.NoteVersions=(()=>{
         if(this.preview)return;
         const before=c.undoStack.at(-1);
         baseRecord(previous,...rest);
-        if(c.undoStack.at(-1)===previous && before!==previous && this.graph)this.append(previous);
+        if(c.undoStack.at(-1)===previous && before!==previous && this.graph)this.append(previous,rest[0]);
       };
       c.history=(forward=false)=>this.step(forward);
       const rebase=c.rebaseFileReferences.bind(c);
@@ -136,9 +146,14 @@ window.NoteVersions=(()=>{
       };
       this.ui=new window.NoteVersionTree(this);
     }
+    latestAI(){
+      const hidden=this.discarded();
+      return this.past().find(n=>n.importInfo && !hidden.has(n.id));
+    }
     get head(){return this.graph?.get(this.current)}
     reset(note){
       this.ui.closeMenu(); this.ui.clearMarks();this.ui.notice("");
+      this.ui.filter.value=this.ui.category.value='';
       const id=uid();
       this.graph=new Map([[id,{id,parent:null,no:0,at:Date.now(),title:'初始状态',note}]]);
       this.ui.clearMarks();this.ui.notice('');this.current=id;this.serial=0;this.preview=null;this.loaded=false;this.mutated=false;
@@ -151,20 +166,120 @@ window.NoteVersions=(()=>{
       while(n){trail.push(n);n=this.graph.get(n.parent)}
       return trail;
     }
-    append(previous){
+    // The physical chain is kept for undo, delta decoding and path rebasing.
+    // Only operations on the selected branch hide rows in the displayed tree.
+    discarded(head=this.head){
+      const hidden=new Set();
+      for(const step of this.past(head))if(step.prune){
+        for(const id of step.prune)if(this.graph.has(id))hidden.add(id);
+      }
+      return hidden;
+    }
+    projection(head=this.head){
+      const hidden=this.discarded(head),parents=new Map(),kids=new Map();
+      for(const n of this.graph.values()){
+        if(hidden.has(n.id))continue;
+        let parent=n.parent;
+        while(hidden.has(parent))parent=this.graph.get(parent).parent;
+        parents.set(n.id,parent);
+        if(!kids.has(parent))kids.set(parent,[]);
+        kids.get(parent).push(n);
+      }
+      return {hidden,parents,kids};
+    }
+    planCut(target){
+      const {kids,parents}=this.projection(),nodes=new Set();
+      if(!target||!parents.has(target.id))return {nodes,error:'此节点已移除'};
+      if(target.no===0)return {nodes,error:'初始状态不可删除'};
+      const todo=[target];
+      while(todo.length){
+        const n=todo.pop();nodes.add(n.id);
+        for(const child of kids.get(n.id)||[])todo.push(child);
+      }
+      const pinned=[...nodes].find(id=>this.graph.get(id).pinned);
+      return {nodes,main:nodes.has(this.current),error:pinned?
+        '第 '+this.graph.get(pinned).no+' 步已受保护，请先右键取消保护。':''};
+    }
+    requestCut(target){
+      if(!target||this.restoring)return;
+      if(!this.loaded){this.ui.notice('正在读取操作记录，请稍后再试。');return}
+      if(this.preview?.target!==target)this.begin(target);
+      if(!this.preview)return;
+      const p=this.preview;
+      // During a destructive-action preview, show the canvas that will be
+      // kept (the live version), not an older selected step.
+      if(!p.cut){this.c.note=structuredClone(p.live);this.c.render()}
+      p.cut=this.planCut(target);
+      this.ui.clearMarks();this.ui.notice('');
+      this.ui.refresh(true);
+    }
+    abortCut(){
+      const p=this.preview;
+      if(!p?.cut)return;
+      this.begin(p.target,p.whole);
+    }
+    confirmCut(){
+      const p=this.preview;
+      if(!p?.cut||p.cut.error||this.restoring)return;
+      // Recheck the exact set at confirmation so a newly protected row cannot
+      // be removed by a stale confirmation.
+      const current=this.planCut(p.target);
+      if(current.error||current.nodes.size!==p.cut.nodes.size||
+          [...current.nodes].some(id=>!p.cut.nodes.has(id)))return this.requestCut(p.target);
+      const clip=this.ui.graph.getBoundingClientRect();
+      const dots=[...this.ui.graph.querySelectorAll('.vh-removing i')].filter(dot=>{
+        const rect=dot.getBoundingClientRect();
+        return rect.left<clip.right&&rect.right>clip.left&&rect.top<clip.bottom&&rect.bottom>clip.top;
+      });
+      const parent=this.head,id=uid(),prune=Array.from(current.nodes);
+      this.cancel(false);
+      parent.note=structuredClone(this.c.note);
+      const next={id,parent:parent.id,at:Date.now(),no:++this.serial,prune,
+        note:this.c.note,title:'删除了 '+prune.length+' 个历史节点'};
+      this.graph.set(id,next);parent.next=id;this.current=id;
+      this.c.confettiAt(dots,true);
+      this.trim();this.sync();this.ui.refresh(true);this.metadata();
+      this.c.elements.canvas.focus({preventScroll:true});
+    }
+    append(previous,operation){
       const parent=this.head;
       parent.note=previous;
       const id=uid(), note=this.c.note;
       const change=compare(previous,note);
       const n={id,parent:parent.id,at:Date.now(),no:++this.serial,note,title:describe(change)};
+      if(operation?.ai==='manual'||operation?.ai==='local')n.importInfo=operation;
       this.graph.set(id,n);parent.next=id;this.current=id;
       this.mutated=true;this.trim();this.ui.refresh(true);
     }
     trim(){
       const path=this.past(), protect=new Set();
+      // Once the delete command itself has rolled out of the undo window
+      // (80 later edits), retire its hidden snapshots. Keep other, newer
+      // children at their existing visible ancestor, even on a pinned fork.
+      const expired=path[80]?.prune;
+      if(expired?.length){
+        const gone=new Set(expired);
+        for(const n of this.graph.values()){
+          if(gone.has(n.id))continue;
+          while(gone.has(n.parent))n.parent=this.graph.get(n.parent)?.parent??null;
+          if(gone.has(n.next))delete n.next;
+        }
+        for(const id of gone)this.graph.delete(id);
+        path[80].prune=[];
+        path.length=81;path[80].parent=null;
+      }
       // After the 80-step window rolls over, a protected fork can become its own
       // visible root. Keep its lineage until that fork is explicitly unprotected.
       for (const n of this.graph.values())if(n.pinned)for(const p of this.past(n))protect.add(p.id);
+      // A deleted side branch must survive while its deletion remains
+      // undoable. Ordinary unused forks are still trimmed after 50 steps.
+      for (const step of path.slice(0,80)){
+        if(!step.prune)continue;
+        for(const id of step.prune){
+          let n=this.graph.get(id);
+          while(n && !protect.has(n.id)){protect.add(n.id);n=this.graph.get(n.parent)}
+        }
+      }
       const erase=n=>{
         if(protect.has(n.id))return;
         for(const kid of this.children(n))erase(kid);
@@ -198,12 +313,31 @@ window.NoteVersions=(()=>{
     move(target,redo=false){
       const c=this.c,origin=this.head;
       if(!target||target===origin||this.restoring)return;
+      const hidden=this.discarded(target);
+      for(const id of hidden){
+        const n=this.graph.get(id);
+        if(n.pinned){this.ui.notice('第 '+n.no+' 步已受保护，无法重做删除。请先右键取消保护。');return}
+      }
+      // A direct undo/redo of a removal changes only the tree. Do not touch
+      // the canvas, clipboard, attachment journal, zoom or live selection.
+      if((target.prune&&target.parent===origin.id)||(origin.prune&&origin.parent===target.id)){
+        origin.note=structuredClone(c.note);
+        target.note=c.note;
+        this.current=target.id;
+        if(origin.parent===target.id)target.next=origin.id;
+        else origin.next=target.id;
+        this.sync();this.ui.clearMarks();this.ui.notice('');this.ui.refresh(true);this.metadata();
+        return;
+      }
       const old=c.note,delta=compare(old,target.note),beforeQueue=c.assets?.queue;
       const beforeRev=revision,wasMutated=this.mutated;
       const pathLinks=this.past(target).map(n=>[n,n.next,n.keepUntil]);
       const left=this.past(origin).at(-1),leftUntil=left.keepUntil;
       const prior=new Map(old.pages.map(p=>[p.id,p.viewport]));
       const destination=target.note;
+      // Keep the current page when even a small part of a changed item is visible.
+      const visible=this.ui.visibleChange(delta);
+      if(visible>=0&&destination.pages.some(p=>p.id===c.page.id))destination.activePageId=c.page.id;
       for(const p of destination.pages)if(prior.has(p.id))p.viewport=structuredClone(prior.get(p.id));
       const destStack=redo?c.redoStack:c.undoStack;
       // The native history method also synchronises draw memory, comments and assets.
@@ -218,7 +352,8 @@ window.NoteVersions=(()=>{
       if(origin.parent===target.id)target.next=origin.id;
       for(let n=target;n?.parent;n=this.graph.get(n.parent))this.graph.get(n.parent).next=n.id;
       target.note=c.note;this.current=target.id;this.mutated=true;
-      c.clearFocus();c.layerScope=null;c.containers.picked=null;c.renderViewport();
+      if(visible<0 && delta.some(d=>d.after||d.before))c.clearFocus();
+      c.layerScope=null;c.containers.picked=null;c.renderViewport();
       this.sync();this.ui.refresh(true);
       this.ui.spot(delta,true);
       if(c.assets&&(c.assets.failure||beforeQueue!==c.assets.queue)){
@@ -340,9 +475,18 @@ window.NoteVersions=(()=>{
         this.ui.guard(true);
       }
       const p=this.preview;
-      p.target=target;p.whole=whole||!target.parent;
+      this.ui.notice('');
+      p.cut=null;p.target=target;p.whole=whole||!target.parent;
+      const wasHidden=this.discarded(),willHide=this.discarded(target);
+      p.restoreCount=[...wasHidden].filter(id=>!willHide.has(id)).length;
+      p.hideCount=[...willHide].filter(id=>!wasHidden.has(id)).length;
       const old=p.whole?p.live:this.graph.get(target.parent).note;
       p.changes=compare(old,target.note);
+      // Import bookkeeping on the layer is not a location to visit.
+      if(!p.whole&&target.importInfo){
+        const placed=p.changes.filter(d=>d.after||d.before);
+        if(placed.length)p.changes=placed;
+      }
       c.note=structuredClone(target.note);
       for(const page of c.note.pages){
         const orig=p.live.pages.find(x=>x.id===page.id);
@@ -351,18 +495,19 @@ window.NoteVersions=(()=>{
       c.render();this.ui.refresh();
       this.ui.spot(p.changes,false);
     }
-    cancel(){
+    cancel(saveMetadata=true){
       const c=this.c,p=this.preview;
       if(!p)return;
       this.preview=null;this.ui.guard(false);
       c.note=p.live;c.selection=p.selection;c.mode=p.mode;c.ranges.range=p.range;c.manualLine=p.manual;
       c.focusState=p.focus;c.containers.activeId=p.active;c.containers.picked=p.picked;
       this.ui.clearMarks();c.render();this.ui.refresh();
-      if(this.mutated&&!hasChanges())this.persist();
+      if(saveMetadata&&this.mutated&&!hasChanges())this.persist();
     }
     accept(){
       const p=this.preview;
       if(!p)return;
+      if(p.cut){this.confirmCut();return}
       if(!p.whole){this.begin(p.target,true);return}
       const target=p.target;
       this.cancel();this.move(target);

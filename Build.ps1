@@ -70,7 +70,12 @@ $outputWeb = Join-Path $output 'Web'
 New-Item -ItemType Directory -Path $outputWeb -Force | Out-Null
 $binary = Join-Path $output 'HtmlNotes.exe'
 $manifest = Join-Path $native 'HtmlNotes.manifest'
+$icon = Join-Path $native 'HtmlNotes.ico'
+if (!(Test-Path -LiteralPath $icon -PathType Leaf)) { throw 'Native/HtmlNotes.ico is missing.' }
+if (!(Test-Path -LiteralPath (Join-Path $web 'HtmlNotes.svg') -PathType Leaf)) { throw 'Web/HtmlNotes.svg is missing.' }
 $arguments = @('/nologo', '/target:winexe', '/platform:x64', '/langversion:5', '/codepage:65001', '/optimize+', "/out:$binary", "/win32manifest:$manifest")
+# Windows Shell and WinForms both need access to the original multi-size icon.
+$arguments += @("/win32icon:$icon", "/resource:$icon,HtmlNotes.App.ico")
 $references = @('System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll', 'System.IO.Compression.dll',
     'System.IO.Compression.FileSystem.dll', 'System.Xml.Linq.dll', 'System.Net.Http.dll', $sdk.Core, $sdk.WinForms)
 $runtimeMetadata = Join-Path $env:WINDIR 'System32\WinMetadata'

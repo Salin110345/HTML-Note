@@ -1,0 +1,42 @@
+.canvas-navigation {
+  position:absolute; inset:0; grid-column:2; grid-row:2; overflow:clip;
+  pointer-events:none; z-index:9; font-size:var(--ui-caption-size);
+  container-type:inline-size;
+}
+.canvas-navigation [hidden] {display:none!important}
+.canvas-path, .canvas-find, .canvas-selection-info {
+  position:absolute; display:flex; align-items:center; gap:4px;
+  background:var(--canvas-chrome-background); border:1px solid var(--border-color);
+  border-radius:8px; box-shadow:0 3px 10px color-mix(in srgb,var(--shadow-color) 9%,transparent);
+  padding:4px 6px; line-height:1.45;
+}
+.canvas-path, .canvas-find {pointer-events:auto; top:12px}
+.canvas-path {left:12px; max-width:calc(100% - 24px); overflow:auto; white-space:nowrap; scrollbar-width:thin; color:var(--muted-text)}
+.canvas-navigation.searching .canvas-path {max-width:calc(100% - min(44%, 29em) - 36px)}
+.canvas-navigation button {
+  flex:none; background:transparent; border:0; min-height:25px; min-width:25px;
+  padding:3px 6px; border-radius:5px;
+}
+.canvas-navigation button:not(:disabled):hover {background:var(--hover-background)}
+.canvas-navigation button:disabled {cursor:default}
+.canvas-path button {max-width:14em; overflow:hidden; text-overflow:ellipsis}
+.canvas-path button[aria-current] {background:var(--selected-background); color:var(--selected-text)}
+.canvas-find {right:12px; width:min(44%,29em); flex-direction:column; align-items:stretch; padding:6px 8px}
+.canvas-find-line {display:flex; gap:3px; align-items:center}
+.canvas-find-line input {min-width:2em; flex:1; font:inherit; font-size:var(--ui-small-size); color:var(--input-text);
+  background:var(--input-background); border:1px solid var(--button-border); border-radius:5px; padding:5px 6px; outline-color:var(--focus-color)}
+.canvas-find-line output {font-variant-numeric:tabular-nums; padding:0 3px; color:var(--muted-text)}
+.canvas-find-description {color:var(--muted-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.canvas-find-description mark, .canvas-navigation mark {background:var(--pressed-background);color:var(--pressed-text)}
+.canvas-selection-info {left:16px; bottom:17px; flex-wrap:wrap; padding:7px 10px; max-width:calc(100% - 270px); column-gap:.85em}
+.canvas-selection-info span:first-child {font-variant-numeric:tabular-nums; font-weight:600}
+.canvas-selection-info span:last-child {color:var(--muted-text)}
+.canvas-selection-info span:empty {display:none}
+.canvas-find-target {position:absolute; border:2px solid var(--selection-accent); border-radius:6px;
+  box-shadow:0 0 0 2px var(--canvas-chrome-background),0 0 0 5px color-mix(in srgb,var(--selection-accent) 23%,transparent)}
+::highlight(canvas-found){color:#20262e;background-color:#ffe487}
+@container (max-width:720px){
+  .canvas-find {width:min(29em,calc(100% - 24px))}
+  .canvas-navigation.searching .canvas-path {top:calc(4em + 34px); max-width:calc(100% - 24px)}
+  .canvas-selection-info {bottom:63px;max-width:calc(100% - 32px)}
+}

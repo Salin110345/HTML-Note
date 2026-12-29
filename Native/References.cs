@@ -7,7 +7,7 @@ using Entry = System.Collections.Generic.Dictionary<string, object>;
 internal static partial class NoteFiles
 {
     // Instance position, identity, links, files and child membership belong to their own note.
-    private static readonly string[] SharedStyle = { "text", "richText", "textColor", "fontSize", "fill", "fillOpacity", "noFill", "stroke", "labelBackground", "labelColor" };
+    private static readonly string[] SharedStyle = { "text", "richText", "textColor", "fontSize", "fill", "fillOpacity", "opacity", "noFill", "stroke", "labelBackground", "labelColor" };
 
     private static Entry FindComponent(Entry parent, string id, bool locked)
     {

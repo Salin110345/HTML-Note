@@ -68,8 +68,12 @@
       theme.value = id;
       theme.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    assert(['浅色', '深色', '暖纸色'].every((name) => [...theme.options].some((option) => option.textContent === name)),
+    assert(['浅色', '藏蓝珊瑚', '深色', '暖纸色'].every((name) => [...theme.options].some((option) => option.textContent === name)),
       'Missing built-in appearance schemes');
+    chooseTheme('navy-coral');
+    assert(canvasBackground() === 'rgb(255, 252, 247)' && root.hasAttribute('data-navy-coral') &&
+      getComputedStyle(document.getElementById('save-file')).backgroundColor === 'rgb(254, 98, 86)',
+      'Navy coral selection did not reach the canvas and header');
     chooseTheme('dark');
     assert(canvasBackground() === 'rgb(170, 180, 190)' && getComputedStyle(document.documentElement).colorScheme === 'dark',
       'Dark preset did not apply immediately');

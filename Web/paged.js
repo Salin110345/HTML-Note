@@ -121,6 +121,240 @@ window.NotePaged = (() => {
   function panel(el){
     for(const ev of ['pointerdown','click','dblclick'])el.addEventListener(ev,ignoreCanvas);
   }
+  // The PDF's scale is calculated from its viewport width. An overlaid
+  // thumb avoids any change of pagination when a scrollbar becomes needed.
+  function scrollRail(v){
+    const track=el('div','paged-rail'), thumb=el('button','paged-thumb-grip');
+    track.hidden=true;thumb.type='button';thumb.tabIndex=-1;
+    thumb.setAttribute('aria-label','拖动滚动文档');
+    track.append(thumb);v.body.append(track);panel(track);
+    const s=v.scroll;
+    let drag;
+    function update(){
+      const h=s.clientHeight,total=s.scrollHeight;
+      track.hidden=!h||total<=h;
+      if(track.hidden)return;
+      const length=Math.min(h*.9,Math.max(15,h*h/total));
+      thumb.style.height=px(length);
+      thumb.style.top=px((h-length)*s.scrollTop/(total-h));
+    }
+    thumb.addEventListener('pointerdown',e=>{
+      if(e.button!==0)return;
+      e.preventDefault();e.stopPropagation();
+      const h=track.getBoundingClientRect().height-thumb.getBoundingClientRect().height;
+      if(h<=0)return;
+      drag={id:e.pointerId,at:e.clientY,top:s.scrollTop,k:(s.scrollHeight-s.clientHeight)/h};
+      thumb.setPointerCapture(e.pointerId);
+      s.focus({preventScroll:true});
+    });
+    thumb.addEventListener('pointermove',e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      s.scrollTop=drag.top+(e.clientY-drag.at)*drag.k;
+      update();
+    });
+    thumb.addEventListener('lostpointercapture',()=>drag=null);
+    track.addEventListener('wheel',e=>{
+      if(e.ctrlKey)return;
+      e.preventDefault();s.scrollTop+=e.deltaY;
+    },{passive:false});
+    return update;
+  }
+  // Search plain text, including pages outside the virtualized viewport.
+  // Ignore whitespace inserted between glyph runs by PDF producers.
+  const folded=value=>value.replace(/\s+/gu,'').toLowerCase();
+  function textRuns(container){
+    const walk=document.createTreeWalker(container,NodeFilter.SHOW_TEXT);
+    const runs=[];
+    for(let node=walk.nextNode();node;node=walk.nextNode())
+      if(!node.parentElement.closest('.word-missing,button'))runs.push(node);
+    return runs;
+  }
+  function rangeFor(container,start,end){
+    const range=document.createRange();
+    let i=0;
+    for(const node of textRuns(container)){
+      for(let char=0;char<node.length;char++){
+        const value=folded(node.data[char]);
+        if(!value)continue;
+        if(i===start)range.setStart(node,char);
+        i+=value.length;
+        if(i>=end){range.setEnd(node,char+1);return range;}
+      }
+    }
+  }
+  let finding=null, pointed=null;
+  class PageFind {
+    constructor(v){
+      finding=this;v.find=this;this.v=v;
+      this.origin={page:v.page,top:v.scroll.scrollTop,left:v.scroll.scrollLeft};
+      this.cache=new Map();this.chars=0;
+      this.hits=[];this.index=-1;this.revision=0;
+      const bar=this.bar=el('div','paged-find');
+      panel(bar);
+      const name=v.word?(v.textMode?'Word 图文':'Word'):'PDF';
+      bar.setAttribute('role','search');bar.setAttribute('aria-label','查找当前 '+name);
+      const field=this.field=el('input');
+      field.placeholder='查找';field.setAttribute('aria-label','在当前 '+name+' 中查找');
+      field.autocomplete='off';field.spellcheck=false;
+      this.info=el('span','paged-find-info');
+      this.info.setAttribute('aria-live','polite');
+      bar.append(el('span','paged-find-scope',name),field,this.info,
+        button('上一处（Shift+Enter）','↑',()=>this.next(-1)),
+        button('下一处（Enter）','↓',()=>this.next(1)),
+        button('结束查找并停在此处','×',()=>this.close(false,true)));
+      v.root.append(bar);
+      bar.onkeydown=e=>{
+        e.stopPropagation();
+        if(e.isComposing)return;
+        if(e.key==='Escape'){e.preventDefault();this.close(true,true);}
+        if(e.key==='Enter'&&e.target===field){e.preventDefault();this.next(e.shiftKey?-1:1);}
+      };
+      field.oninput=e=>{if(!e.isComposing)this.changed();};
+      field.oncompositionend=()=>this.changed();
+      const selection=document.getSelection();
+      if(selection&&!selection.isCollapsed&&v.pages.contains(selection.anchorNode)&&v.pages.contains(selection.focusNode)){
+        field.value=selection.toString().trim().slice(0,200);
+        this.changed();
+      }
+    }
+    clear(){
+      window.CSS?.highlights?.delete('paged-result');
+      this.fallback?.classList.remove('paged-highlight');this.fallback=null;
+    }
+    close(restore,focus=false){
+      clearTimeout(this.timer);this.revision++;this.clear();
+      this.bar.remove();this.v.find=null;finding=null;
+      if(restore){
+        this.v.go(this.origin.page);
+        this.v.scroll.scrollTop=this.origin.top;
+        this.v.scroll.scrollLeft=this.origin.left;
+      }
+      if(focus)this.v.scroll.focus({preventScroll:true});
+    }
+    changed(){
+      clearTimeout(this.timer);this.revision++;this.clear();
+      this.hits=[];this.index=-1;this.info.textContent='';
+      this.timer=0;this.running=false;
+      this.needle=folded(this.field.value);
+      if(!this.needle)return;
+      this.info.textContent='查找中';
+      this.timer=setTimeout(()=>{this.timer=0;this.scan(this.revision);},150);
+    }
+    async page(i){
+      if(this.cache.has(i))return this.cache.get(i);
+      let value;
+      if(this.v.textMode)value=textRuns(this.v.text).map(n=>n.data).join('');
+      else {
+        const {pdf}=await this.v.document();
+        const page=await pdf.getPage(i+1);
+        try{
+          const {items}=await page.getTextContent();
+          value=items.map(item=>item.str||'').join('');
+        }finally{page.cleanup();}
+      }
+      const result=folded(value);
+      if(this.chars+result.length<=4000000&&!this.cache.has(i)){
+        this.cache.set(i,result);this.chars+=result.length;
+      }
+      return result;
+    }
+    async scan(rev,backwards=false){
+      const total=this.v.textMode?1:this.v.count;
+      let failed=0,readable=false;
+      const q=this.needle;
+      this.running=true;
+      if(!this.v.textMode){
+        try{await this.v.document();}
+        catch{
+          if(rev!==this.revision)return;
+          this.running=false;this.info.textContent='文字层不可用';
+          this.v.hint('无法读取文字层，请打开原件核对。');
+          return;
+        }
+      }
+      for(let i=0;i<total;i++){
+        if(rev!==this.revision)return;
+        let text;
+        try{text=await this.page(i);}catch{failed++;text='';}
+        if(rev!==this.revision)return;
+        if(text)readable=true;
+        for(let at=text.indexOf(q);at>=0&&this.hits.length<50000;at=text.indexOf(q,at+q.length))
+          this.hits.push({page:i,at});
+        if(!backwards&&this.hits.length&&this.index<0)this.next(1);
+        if(this.hits.length>=50000)break;
+        if(i%10===0){
+          this.info.textContent=this.index>=0?(this.index+1)+'/'+this.hits.length+'…':'查找 '+(i+1)+'/'+total;
+          await new Promise(resolve=>setTimeout(resolve,0));
+        }
+      }
+      if(rev!==this.revision)return;
+      this.running=false;
+      this.suffix=this.hits.length>=50000?'+':failed?' · '+failed+'页未读':'';
+      if(this.index<0&&this.hits.length)this.next(-1);
+      this.info.textContent=this.hits.length?(this.index+1)+'/'+this.hits.length+this.suffix:
+        !readable?'无可查文字':('未找到'+this.suffix);
+      if(!readable)this.v.hint(failed?'无法读取文字层，请打开原件核对。':'此文档没有可检索的文字层。');
+    }
+    next(direction){
+      if(this.timer){
+        clearTimeout(this.timer);this.timer=0;
+        if(!this.hits.length&&!this.running&&this.needle){this.scan(this.revision,direction<0);return;}
+      }
+      if(!this.hits.length)return;
+      this.clear();
+      const previous=this.index<0&&direction<0?0:this.index;
+      this.index=(previous+direction+this.hits.length)%this.hits.length;
+      const {page}=this.hits[this.index];
+      this.info.textContent=(this.index+1)+'/'+this.hits.length+(this.running?'…':this.suffix||'');
+      if(!this.v.textMode)this.v.go(page);
+      this.highlight(page);
+    }
+    highlight(page){
+      const hit=this.hits[this.index];
+      if(!hit||hit.page!==page)return;
+      const root=this.v.textMode?this.v.text:this.v.pageNodes.get(page)?.el.querySelector('.paged-text');
+      if(!root)return;
+      const range=rangeFor(root,hit.at,hit.at+this.needle.length);
+      if(!range)return;
+      this.clear();
+      if(window.CSS?.highlights&&window.Highlight)CSS.highlights.set('paged-result',new Highlight(range));
+      else {
+        this.fallback=range.startContainer.parentElement;
+        this.fallback.classList.add('paged-highlight');
+      }
+      const box=range.getBoundingClientRect?.(),s=this.v.scroll;
+      const view=s.getBoundingClientRect();
+      if(box?.height&&view.height){
+        const top=s.scrollTop+(box.top-view.top)*s.clientHeight/view.height-s.clientHeight*.37;
+        s.scrollTop=Math.max(this.v.textMode?0:this.v.tops?.[page]??0,top);
+      }
+    }
+  }
+  function readerAt(target){
+    const root=target?.closest?.('.attachment-preview');
+    return root&&views.get(root);
+  }
+  window.addEventListener('pointerdown',e=>{
+    pointed=readerAt(e.target);
+    if(finding&&!finding.bar.contains(e.target))finding.close(false);
+  },true);
+  window.addEventListener('focusin',e=>{
+    if(!e.target?.matches?.('.canvas,body'))pointed=readerAt(e.target);
+    if(finding&&!finding.bar.contains(e.target))finding.close(false);
+  },true);
+  function findFor(e){
+    if(e.defaultPrevented||e.isComposing||!e.ctrlKey||e.shiftKey||e.altKey||e.key.toLowerCase()!=='f')return false;
+    const direct=readerAt(e.target);
+    const v=direct||((e.target===document.body||e.target?.matches?.('.canvas'))&&pointed);
+    if(!v||v.disposed||v.paused||!v.root.isConnected||v.target.closest('[inert]'))return false;
+    if(document.querySelector('dialog[open]')&&!v.root.closest('dialog[open]'))return false;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(finding?.v!==v)finding?.close(false);
+    const find=v.find||new PageFind(v);
+    find.field.focus({preventScroll:true});find.field.select();
+    return true;
+  }
+  window.addEventListener('keydown',findFor,true);
   class Reader {
     constructor(target,attachment,data,width,owner) {
       this.target=target;this.attachment=attachment;this.data=data;
@@ -183,7 +417,8 @@ window.NotePaged = (() => {
       this.tabs.append(this.outline,this.thumbs);
       if(this.word){
         this.wordButton=button('切换原版分页和图文阅读','图文',()=>this.wordMode());
-        this.tabs.append(this.wordButton);
+        this.original=button('用本机程序打开原件','原件',()=>this.owner.command(this.attachment,false,this.target));
+        this.tabs.append(this.wordButton,this.original);
       }
       const hide=button('收起阅读栏','⌃',()=>this.collapse(true),'paged-hide');
       const handle=el('div','paged-bar-handle');
@@ -201,11 +436,20 @@ window.NotePaged = (() => {
       drag(slider,'x',w=>this.prefChange('width',cap(w,28,this.target.clientWidth*.49)),
         ()=>this.prefChange('width',0));
       this.scroll=el('div','paged-scroll');
+      this.scroll.tabIndex=0;
+      this.scroll.setAttribute('aria-label',(this.word?'Word':'PDF')+' 正文，按 Ctrl+F 查找');
+      pageRoot.addEventListener('keydown',e=>{
+        if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.target.closest('input,.paged-find'))return;
+        const to={PageUp:this.page-1,PageDown:this.page+1,Home:0,End:this.count-1}[e.key];
+        if(!Number.isInteger(to))return;
+        e.preventDefault();e.stopPropagation();this.go(to);
+      });
       this.scroll.addEventListener('scroll',()=>this.scrolled(),{passive:true});
       this.scroll.addEventListener('pointerdown',()=>{menu.hidden=true;});
       this.pages=el('div','pdf-preview paged-pages');
       this.scroll.append(this.pages);
       body.append(side,this.scroll);
+      this.rail=scrollRail(this);
       this.notice=el('div','paged-notice');
       this.notice.hidden=true;
       pageRoot.append(toolbar,menu,open,body,this.notice);
@@ -221,7 +465,15 @@ window.NotePaged = (() => {
       this.prev.disabled=this.page<=0;
       this.next.disabled=this.page>=this.count-1;
       this.total.textContent='/ '+this.count;
-      if(this.wordButton)this.wordButton.textContent=this.textMode?'原版':'图文';
+      if(this.wordButton){
+        this.wordButton.textContent=this.textMode?'图文版 ⇄':'原版分页 ⇄';
+        this.wordButton.title=this.textMode?'当前为图文版，点击尝试原版分页':'当前为原版分页，点击切换图文版';
+        this.wordButton.setAttribute('aria-label',this.wordButton.title);
+        this.more.textContent=(this.textMode?'图文':'原版')+' ⋯';
+        this.more.title='当前为'+(this.textMode?'图文版':'原版分页')+'，展开更多阅读操作';
+        this.more.setAttribute('aria-label',this.more.title);
+        this.open.title=this.more.title;
+      }
       this.thumbs.hidden=this.textMode;
       this.side.hidden=!this.pref.side;
       this.outline.setAttribute('aria-pressed',String(this.pref.side==='outline'));
@@ -231,7 +483,16 @@ window.NotePaged = (() => {
       if(this.textMode){
         this.pref.side=this.pref.side==='outline'?'outline':'';
         this.text=el('article','docx-rendered');
+        const missing=node=>{
+          const box=el('span','word-missing',node.tagName==='IMG'?'图片无法显示':node.textContent);
+          const link=button('打开文档原件','打开原件',()=>this.owner.command(this.attachment,false,this.target));
+          panel(link);box.append(link);node.replaceWith(box);
+        };
+        this.text.addEventListener('error',e=>{
+          if(e.target.tagName==='IMG'){missing(e.target);this.layout();}
+        },true);
         this.text.innerHTML=this.data.html;
+        for(const node of this.text.querySelectorAll('.word-missing'))missing(node);
         this.pages.replaceChildren(this.text);
         this.text.addEventListener('load',()=>this.layout(),true);
         this.pages.classList.add('paged-reflow');
@@ -313,7 +574,7 @@ window.NotePaged = (() => {
       const frac=(this.scroll.scrollTop-prevTop)/Math.max(1,this.heights?.[before]??1);
       this.root.style.setProperty('--pg-title',px(size.title));
       this.root.style.setProperty('--pg-width',px(size.width));
-      const simple=w/size.title<11.5;
+      const simple=w/size.title<(this.word?13.8:11.5);
       this.root.classList.toggle('pg-narrow',simple);
       this.root.classList.toggle('pg-tiny',w/size.title<6.4);
       const parent=simple?this.menu:this.bar;
@@ -323,11 +584,12 @@ window.NotePaged = (() => {
       }
       if(this.textMode) {
         this.count=Math.max(1,Math.ceil(this.text.scrollHeight/Math.max(1,this.scroll.clientHeight)));
-        this.page=cap(before,0,this.count-1);this.state();return;
+        this.page=cap(before,0,this.count-1);this.state();this.rail();return;
       }
       this.recompute();
       this.scroll.scrollTop=this.tops[before]+this.heights[before]*cap(frac,0,1);
       this.draw();
+      this.rail();
       this.paintThumbs();
     }
     recompute(){
@@ -358,6 +620,7 @@ window.NotePaged = (() => {
       this.frame=requestAnimationFrame(()=>{
         this.frame=0;
         if(this.paused||this.disposed)return;
+        this.rail();
         const p=this.scroll;
         const page=this.textMode ? Math.min(this.count-1,Math.floor((p.scrollTop+(p.scrollTop+p.clientHeight>=p.scrollHeight-1?p.clientHeight-1:1))/Math.max(1,p.clientHeight))) :
           (this.tops ? this.index(p.scrollTop+Math.min(this.heights[this.page]*.38,p.clientHeight*.35)) : this.page);
@@ -467,6 +730,7 @@ window.NotePaged = (() => {
         if(!valid()||!target.isConnected)return;
         item.layer=new lib.TextLayer({textContentSource:text,container:target,viewport});
         await item.layer.render();
+        if(valid())this.find?.highlight(item.index);
         if(valid())this.owner.canvas?.comments?.render();
         page.cleanup();
       }catch {
@@ -567,6 +831,7 @@ window.NotePaged = (() => {
       }
     }
     clearDocument(){
+      this.find?.close(false);
       this.epoch++;
       this.loading?.destroy().catch(()=>{});
       this.loading=null;this.doc=null;
@@ -600,6 +865,7 @@ window.NotePaged = (() => {
     }
     close(){
       if(this.disposed)return;
+      if(pointed===this)pointed=null;
       this.disposed=true;
       mounted.delete(this);views.delete(this.target);
       if(!mounted.size)removed.disconnect();
@@ -621,6 +887,7 @@ window.NotePaged = (() => {
   });
   window.addEventListener('reading-settings',()=>{for(const v of mounted)v.layout();});
   return {
+    findFor,
     sizeFromData,
     align(target){
       const v=views.get(target);
